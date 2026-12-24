@@ -24,7 +24,8 @@ def batch(n):
     c[neg, 0] += torch.sign(torch.randn(int(neg.sum()), device=D)) * torch.empty(int(neg.sum()), device=D).uniform_(.75, 1.25)      # 切在兩張中間 → 不是牌
     r = torch.randn(n, device=D) * .07 + (torch.rand(n, device=D) < .5) * np.pi
     pts = q[None] * torch.stack([sc[:, 0] * torch.empty(n, device=D).uniform_(.94, 1.06), sc[:, 0]], 1)[:, None] + torch.randn(n, 4, 2, device=D) * .035
-    pts = pts * torch.tensor([TW / 2, TH / 2], device=D); cs, sn = r.cos(), r.sin()
+    side = (torch.rand(n, device=D) < .12) & ~neg                                                    # 橫放的牌用錯方向裁切 → 不是牌（一筒和白轉了還是一樣，除外）
+    r = r + side * np.pi / 2; pts = torch.where(side[:, None, None], pts * torch.tensor([TH / 2, TW / 2], device=D), pts * torch.tensor([TW / 2, TH / 2], device=D)); cs, sn = r.cos(), r.sin()
     pts = torch.stack([pts[..., 0] * cs[:, None] - pts[..., 1] * sn[:, None], pts[..., 0] * sn[:, None] + pts[..., 1] * cs[:, None]], -1) + (c * torch.tensor([TW, TH], device=D))[:, None]
     pts = pts / torch.tensor([cw / 2, ch / 2], device=D)
     A = torch.zeros(n, 8, 8, device=D); b = pts.reshape(n, 8)
@@ -45,7 +46,7 @@ def batch(n):
     gl = F.interpolate(torch.rand(n, 1, 4, 3, device=D), (H, W), mode='bicubic'); x = x * (1 - gl * R(n, 0, .45)) + (gl > .85).float() * R(n, -.4, .5).clamp(min=0) * gl
     if random.random() < .3: x = F.avg_pool2d(x, 3, 1, 1)
     x = (x + torch.randn_like(x) * R(n, 0, .06)).clamp(0, 1)
-    Yt = torch.tensor(y, device=D).long(); Yt[neg] = 42
+    Yt = torch.tensor(y, device=D).long(); Yt[neg] = 42; Yt[side & (Yt != 9) & (Yt != 33)] = 42
     art = torch.rand(n, device=D) < .05; x[art] = (PIC[torch.randint(0, len(PIC), (int(art.sum()),), device=D)] * R(int(art.sum()), .5, 1.1) + torch.randn(int(art.sum()), 3, H, W, device=D) * .03).clamp(0, 1); Yt[art] = 42
     solid = torch.rand(n, device=D) < .03; x[solid] = (torch.rand(int(solid.sum()), 3, 1, 1, device=D) * torch.tensor([.8, .75, .55], device=D).view(1, 3, 1, 1) + torch.randn(int(solid.sum()), 3, H, W, device=D) * .05).clamp(0, 1); Yt[solid] = 42
     return x, Yt

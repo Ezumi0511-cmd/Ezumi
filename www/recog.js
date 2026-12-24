@@ -1,6 +1,6 @@
 // 離線辨識：在手機裡跑兩個小模型。第一個找出每張牌的位置與角度，第二個判斷是哪一張。
 const Recog = (() => {
-  const CW = 64, CH = 80, N = 48;               // 分類輸入大小、一次最多幾張
+  const CW = 64, CH = 80, N = 48, TURN = 0;               // 分類輸入大小、一次最多幾張
   let det, cls, loading;
   const base = typeof document === 'undefined' ? self.location.href : document.baseURI;
   const bytes = async u => { const r = await fetch(u); if (!r.ok && r.status !== 0) throw Error(u); return new Uint8Array(await r.arrayBuffer()); };
@@ -14,7 +14,8 @@ const Recog = (() => {
       det = await ort.InferenceSession.create(d, o); cls = await ort.InferenceSession.create(c, o);
     })().catch(e => { loading = null; throw e; });
   }
-  const canvas = (w, h) => { const c = typeof document === 'undefined' ? new OffscreenCanvas(w, h) : document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; return [c, x]; };
+  let made = [];
+  const canvas = (w, h) => { const c = typeof document === 'undefined' ? new OffscreenCanvas(w, h) : document.createElement('canvas'); c.width = w; c.height = h; made.push(c); const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; return [c, x]; };
   // 大幅縮小時逐次減半，避免細線條消失
   function resize(src, sx, sy, sw, sh, w, h) {
     let [c, x] = canvas(sw > 2 * w ? Math.ceil(sw / 2) : w, sh > 2 * h ? Math.ceil(sh / 2) : h);
@@ -90,15 +91,19 @@ const Recog = (() => {
     const mw = mid(boxes.map(b => b.w)), k = Math.min(1, 110 / mw);
     const img = k < 1 ? resize(src, 0, 0, src.width, src.height, Math.round(src.width * k), Math.round(src.height * k)) : src;
     (await read(img, k, boxes)).forEach((r, i) => label(Object.assign(boxes[i], { P: r.P, f: r.f, reds: r.red })));
-    const odd = boxes.filter(b => b.p < .6 && b.l < b.w * 1.15);
-    if (odd.length) (await read(img, k, odd, true)).forEach((r, i) => { const b = odd[i]; if (r.P[top(r.P)] > b.p + .15) label(Object.assign(b, { P: r.P, f: r.f, reds: r.red, a: b.a + Math.PI / 2, w: b.l, l: b.w })); });
+    // 看起來比寬還矮的牌：可能是斜看被壓扁，也可能是橫放（方向差 90 度）。兩種都認，取可信的
+    const odd = boxes.filter(b => b.l < b.w * 1.15);
+    if (odd.length) (await read(img, k, odd, true)).forEach((r, i) => { const b = odd[i], sure = P => P[top(P)] - P[42]; if (sure(r.P) > sure(b.P) + (b.p < .6 ? .15 : TURN)) label(Object.assign(b, { P: r.P, f: r.f, reds: r.red, a: b.a + Math.PI / 2, w: b.l, l: b.w })); });
     // 位置很確定是牌時，「不是牌」的比重調低，全白的「白」才不會被當成不確定
     return boxes.filter(b => b.no < (b.s > .5 ? .97 : .5)).map(b => { if (b.s <= .5) return b; const z = 1 - b.P[42] * .75; for (let j = 0; j < 42; j++) b.P[j] /= z; b.P[42] *= .25 / z; return label(b); });
   }
   const mid = l => l.slice().sort((a, b) => a - b)[l.length >> 1];
   // 傳入 canvas，回傳 [{t, p, x, y, w, l, a, P, f}]。side：第一次偵測的長邊像素
-  async function run(src, side = 960) {
-    await load();
+  async function run(src, side) {
+    await load(); made = [];
+    try { return await scan(src, side); } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
+  }
+  async function scan(src, side = 960) {
     const all = [0, 0, src.width, src.height];
     let b = await detect(src, all, side);
     if (b.length) {                              // 牌太小或太大就對準有牌的範圍再看一次
@@ -178,8 +183,14 @@ const Recog = (() => {
     if (!best) return { boxes: [], n: 0 };
     const last = T.get((frames.at(-1) || []).length + ''); if (last && last.length >= 3) best = last;      // 張數剛變時，新的連續看到三次就換新的
     const now = best.at(-1).map(b => ({ ...b, P: new Float32Array(43), f: new Float32Array(b.f.length), reds: [0, 0, 0] })), use = [];
-    // 順序對得上才能逐張平均（分堆不同時順序會變）
-    for (const f of best) { let same = 0; f.forEach((b, i) => { if (b.t === best.at(-1)[i].t) same++; }); if (same >= f.length * .7) use.push(f); }
+    // 逐張平均前先依位置對應同一張牌（橫放的牌會讓排列順序變動）；位置對不上才看順序
+    const ref = best.at(-1), near = f => {
+      const D = f.map((b, i) => b.t === ref[i].t ? [ref[i].x - b.x, ref[i].y - b.y] : null).filter(Boolean); if (D.length < f.length * .4) return null;
+      const dx = mid(D.map(d => d[0])), dy = mid(D.map(d => d[1])), left = new Set(f), out = [];
+      for (const r of ref) { let h = null, e = .6 * r.w; for (const b of left) { const d = Math.hypot(b.x + dx - r.x, b.y + dy - r.y); if (d < e) { e = d; h = b; } } if (!h) return null; left.delete(h); out.push(h); }
+      return out;
+    };
+    for (const f of best) { const o = near(f) || f; let same = 0; o.forEach((b, i) => { if (b.t === ref[i].t) same++; }); if (same >= f.length * .7) use.push(o); }
     for (const f of use) f.forEach((b, i) => { const q = now[i]; for (let j = 0; j < 43; j++) q.P[j] += b.P[j] / use.length; for (let j = 0; j < q.f.length; j++) q.f[j] += b.f[j] / use.length; b.reds.forEach((r, j) => q.reds[j] += r / use.length); });
     for (const q of now) { q.reds = q.reds.map(r => r > .5); label(q); }
     return { boxes: assign(now, caps), n: use.length };

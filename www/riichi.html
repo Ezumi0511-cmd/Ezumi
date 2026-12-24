@@ -27,7 +27,7 @@
   <div class="row act" id="act"></div>
   <div class="row" id="dora" style="margin-top:12px"></div>
   <div class="cam">
-    <button class="main" id="live">開始即時辨識</button>
+    <div class="row"><button class="main" id="live">開始即時辨識</button><button id="screen" hidden>讀取電腦畫面</button></div>
     <p class="soft" id="st" role="status"></p>
     <details id="byphoto"><summary>改用照片</summary>
       <div class="row"><div class="seg" id="scope" role="group" aria-label="照片內容"><button data-scope="mine">我的牌</button><button data-scope="table">桌面牌河</button><button data-scope="dora">寶牌</button></div>
@@ -72,6 +72,7 @@
 <script src="recog.js"></script>
 <script src="riichi.js"></script>
 <script src="ui.js"></script>
+<script src="watch.js"></script>
 <script src="live.js"></script>
 <script>
 {
@@ -178,7 +179,7 @@ function kongList(b) {
   // 立直後只能槓剛摸到的那張，而且聽的牌不能變
   const ok = o => { if (!S.x.riichi) return true; if (o.k !== 'akong' || o.t !== g.last) return false; const a = g.c.slice(), d = g.c.slice(); a[o.t]--; d[o.t] = 0; return wait(a, g.melds) === wait(d, [...g.melds, { k: 'akong', t: o.t }]); };
   const K = E.kongs(g.c, g.melds, seenAll(g), opts()).filter(o => o.need < 15 && ok(o)); if (b.raw) for (const o of K) if (o.need === 1) o.win *= b.win / b.raw;
-  return K.map(o => ({ k: o.k, t: o.t, word: `${MODES[o.k][0]} ${nm(o.t)}`, info: `補一張嶺上牌再打。${brief(o)}。和牌率約 ${pct(o)}`, pct: pct(o), best: o.win > b.win && o.need <= b.need }));
+  return K.map(o => ({ k: o.k, t: o.t, word: `${MODES[o.k][0]} ${nm(o.t)}`, info: `補一張嶺上牌再打。${brief(o)}。和牌率約 ${pct(o)}`, pct: pct(o), win: o.win, best: o.win > b.win && o.need <= b.need }));
 }
 /* 立直：聽牌時比較「立直」和「不立直」哪個和牌率高。
    不立直：待牌有役才能榮和，沒有役只能自摸。立直：每張待牌都能榮和，但別人會防守，榮和機會打折（估計值）。 */
@@ -384,11 +385,11 @@ function setDora(boxes) {
 }
 const faceOf = t => isFive(t) && S.x.red && S.g.red[suit(t)] === 1 && S.g.c[t] === 1 ? RED0 + suit(t) : t;
 const brief = r => r.need > 14 ? '沒有役可以和' : `${r.need === 1 ? `聽牌，等 ${r.list.map(a => nm(a.t)).join('、')}，還有 ${r.count} 張` : `${readyText(r.need)}，${r.count} 張可進`}`;
-function claimList(t) {
-  const { options, pick } = E.claims(S.g.c, S.g.melds, seenAll(S.g), t, S.left, opts(), value), list = S.x.riichi ? options.filter(q => q.k === 'win' || q.k === 'pass') : options, best = list.includes(pick) ? pick : list[list.length - 1];
+function claimList(t, left = S.left) {
+  const { options, pick } = E.claims(S.g.c, S.g.melds, seenAll(S.g), t, left, opts(), value), list = S.x.riichi ? options.filter(q => q.k === 'win' || q.k === 'pass') : options, best = list.includes(pick) ? pick : list[list.length - 1];
   const word = q => ({ win: '榮和', pon: '碰', kong: '槓', pass: '不要鳴' }[q.k] || `吃 ${[0, 1, 2].map(i => nm(q.low + i)).join('')}`);
   const info = q => q.k === 'win' ? `${ronScore(S.g.c, S.g.melds, t, S.x.riichi).points} 點` : `${brief(q)}${q.cut !== undefined && q.need < 15 ? `，接著打 ${nm(q.cut)}` : ''}。和牌率約 ${pct(q)}`;
-  return [best, ...list.filter(q => q !== best && (q.need < 15 || q.k === 'pass'))].map(q => ({ k: q.k, low: q.low, word: word(q), info: info(q), done: q.k === 'win' ? '和了，去算點' : q.k === 'pass' ? '沒鳴' : `我${word(q)}了` }));
+  return [best, ...list.filter(q => q !== best && (q.need < 15 || q.k === 'pass'))].map(q => ({ k: q.k, low: q.low, win: q.win, word: word(q), info: info(q), done: q.k === 'win' ? '和了，去算點' : q.k === 'pass' ? '沒鳴' : `我${word(q)}了` }));
 }
 const takeRed = (g, t, red) => { if (red && isFive(t) && !g.red[suit(t)]) g.red[suit(t)] = 1; };
 const Bot = {
@@ -407,12 +408,17 @@ const Bot = {
     if (r.ok && !r.none) return { win: true, title: '可以自摸！', text: `有「${r.yaku[0][0]}」。` };
     const D = bestCuts(), b = D[0], z = furiten(b.list) && b.need === 1;
     const locked = S.x.riichi && R.isClosed(g.melds);
-    return { id: faceOf(b.t), pct: pct(b), riichi: b.vs, text: `${locked ? '立直中，只能打剛摸的。' : ''}${brief(b)}。${b.vs ? vsText(b.vs) : `和牌率約 ${pct(b)}${z ? '。振聽，只能自摸' : ''}`}`, alts: D.slice(1, 4).filter(d => d.need === b.need).map(d => ({ id: faceOf(d.t), pct: pct(d) })), kongs: kongList(b) };
+    return { id: faceOf(b.t), pct: pct(b), riichi: b.vs, text: `${locked ? '立直中，只能打剛摸的。' : ''}${brief(b)}。${b.vs ? vsText(b.vs) : `和牌率約 ${pct(b)}${z ? '。振聽，只能自摸' : ''}`}`, alts: D.slice(1, 4).filter(d => d.need === b.need).map(d => ({ id: faceOf(d.t), pct: pct(d) })), win1: b.win, kongs: kongList(b) };
   },
   riichi: doRiichi, declare: on => { change(() => declare(on)); }, isRiichi: () => !!S.x.riichi && R.isClosed(S.g.melds),
   mayRiichi: () => canRiichi() && count() === 13 && E.assess(S.g.c.slice(), E.remain(S.g.c, S.g.melds, seenAll(S.g)), 0, opts()).need === 1,
   waiting() { const g = S.g, r = waitInfo(); return `${brief(r)}。和牌率約 ${pct(r)}${r.need === 1 && furiten(r.list) ? '。振聽，只能自摸' : r.mute ? '。沒有役，沒立直就只能自摸' : ''}`; },
-  claim: claimList, left: () => S.left, setLeft: v => { S.left = v; save(); }, skip: t => { if (usedOf(t) > 0) change(g => { g.seen[t]++; }); },
+  claim: claimList, appear: t => { const r = E.remain(S.g.c, S.g.melds, seenAll(S.g)); return { n: r[t], p: E.appear(t, S.g.c[t], r, opts()) }; },
+  // 鏡頭在牌桌上看到的張數（扣掉我打過的和指示牌）：只增加。free：手動選的牌一定算數
+  observe(c) { const g = S.g; let ch = false; if (!g.sample) c.forEach((n, t) => { const v = Math.min(n - g.mine[t] - g.dora.filter(d => d === t).length, usedOf(t) + g.seen[t]); if (v > g.seen[t]) { g.seen[t] = v; ch = true; } }); if (ch) save(); return ch; },
+  unsee: t => { if (S.g.seen[t]) S.g.seen[t]--; },
+  free: t => { if (usedOf(t) < 1 && S.g.seen[t]) S.g.seen[t]--; },
+  left: () => S.left, setLeft: v => { S.left = v; save(); }, skip: t => { if (usedOf(t) > 0) change(g => { g.seen[t]++; }); },
   win: t => { S.tab = 'score'; S.x.tsumo = false; change(g => { g.c[t]++; g.last = g.win = t; }); }, score: () => { S.tab = 'score'; S.x.tsumo = true; S.x.rinshan = S.g.rin === 2; S.g.win = S.g.last; },
   undo: () => popUndo(), clear: () => $('clear').click(),
 };

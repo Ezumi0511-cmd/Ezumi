@@ -52,9 +52,15 @@ async function loadModel() {
   } catch { worker?.terminate(); worker = null; jobs.clear(); }
   await Recog.load();
 }
+// 背景辨識沒回應（手機記憶體不足時會被系統關掉）：整個重開
+let reviving = null;
+const revive = () => reviving ??= (async () => { worker?.terminate(); worker = null; for (const j of jobs.values()) j.no(Error('restart')); jobs.clear(); try { await loadModel(); } finally { reviving = null; } })();
 async function see(c, side) {
   let b;
-  if (worker) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height); b = await ask({ px: d.data.buffer, w: c.width, h: c.height, side }, [d.data.buffer]); }
+  if (worker) {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height); let z;
+    try { b = await Promise.race([ask({ px: d.data.buffer, w: c.width, h: c.height, side }, [d.data.buffer]), new Promise((_, no) => { z = setTimeout(() => no(Error('stuck')), 15000); })]); } finally { clearTimeout(z); }
+  }
   else b = await Recog.run(c, side);
   for (const q of b) { if (!Page.flowers) { q.P[42] += q.P.subarray(34, 42).reduce((x, y) => x + y, 0) * .5; q.P.fill(0, 34, 42); } Taught.apply(q); Recog.label(q); }
   return b;
@@ -80,16 +86,16 @@ const Taught = {
 const TEACH = [.86, .94];
 const SURE = .6;
 
-const setReady = on => { ready = on; for (const id of ['live', 'file']) $(id).disabled = !on; $('pick').classList.toggle('off', !on); };
+const setReady = on => { ready = on; for (const id of ['live', 'screen', 'file']) $(id).disabled = !on; $('pick').classList.toggle('off', !on); };
 let Page;                                          // 由各玩法的頁面提供，見 startUI
 function startUI(p) {
   Page = p; setReady(false); say('正在載入辨識模型…');
   loadModel().then(() => { setReady(true); say(''); }, () => say('辨識模型沒有載入。請連上網路重新開啟一次，或先用手動點牌。', true));
 }
 
-function grab(src, w, h, crop, max = 2600) {
-  const [sx, sy, sw, sh] = crop || [0, 0, w, h], k = Math.min(1, max / Math.max(sw, sh)), c = document.createElement('canvas');
-  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+function grab(src, w, h, crop, max = 2600, c = document.createElement('canvas')) {
+  const [sx, sy, sw, sh] = crop || [0, 0, w, h], k = Math.min(1, max / Math.max(sw, sh)), z = [Math.round(sw * k), Math.round(sh * k)];
+  if (c.width !== z[0] || c.height !== z[1]) [c.width, c.height] = z;
   const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
   return c;
 }

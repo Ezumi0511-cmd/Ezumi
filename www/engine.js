@@ -132,6 +132,13 @@ const Engine = (() => {
   // 打完牌的手牌（16 或 13 張）：進張與估計胡牌率
   // 聽牌時的胡牌率。x：每張待牌乘上每巡看得到的機會後加總
   const chance = (x, rem, opt = {}) => readyWin(x, ...turns(rem, opt));
+  /* 手上有 have 張 t 時，之後別家會打出來的機率。每巡機率由四家模擬牌局擬合（中間牌、一九、字牌分開），是估計值 */
+  const OUT = { tw: [[.035, .092, .125], [.023, .028, .044], .007], jp: [[.026, .038, .08], [.02, .03, .039], .01] };
+  function appear(t, have, rem, opt = {}) {
+    if (!rem[t] || have < 2) return 0;
+    const k = OUT[opt.fn ? 'jp' : 'tw'], y = t > 26 ? 2 : t % 9 % 8 ? 0 : 1, h = have > 2 ? y ? k[1][y] : k[2] : k[rem[t] > 1 ? 0 : 1][y];
+    return 1 - (1 - h) ** turns(rem, opt)[1];
+  }
   // extra：如果現在馬上能多摸一張（槓後補牌），靠這張前進而胡牌的機率
   function assess(c, rem, sets, opt = {}, deep = true) {
     const r = accepts(c, rem, sets, opt), [U, T] = turns(rem, opt), reach = (w, l) => w * (opt.ron ? opt.ron(c, l) : RON);
@@ -380,5 +387,5 @@ const Engine = (() => {
     if (x.dealer === 'me') return [{ ...row('三家各付', true), times: 3 }];
     return [{ ...row('莊家', true), times: 1 }, { ...row('兩位閒家各付', false), times: 2 }];
   }
-  return { assess, chance, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, kongs, routes, score, payments, total, meldTiles, decompose };
+  return { assess, chance, appear, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, kongs, routes, score, payments, total, meldTiles, decompose };
 })();
