@@ -7,6 +7,7 @@ if a.extra: z = np.load(a.extra); tr += [(5000, int(l), im) for l, im in zip(z['
 if a.jp: tr += japanese(a.jp) + painted_fives(tr)
 X = torch.tensor(np.stack([t[2] for t in tr])).permute(0, 3, 1, 2).float().to(D) / 255; Y = np.array([t[1] for t in tr])
 by = [np.where(Y == c)[0] for c in range(42)]; real = [i[[tr[j][0] < 9000 for j in i]] for i in by]
+PIC = torch.tensor(np.stack([picture(W, H) for _ in range(3000)])).permute(0, 3, 1, 2).float().to(D) / 255   # 頭像、圖示 → 不是牌
 print('train', len(tr), 'test', len(te), 'min per class', min(map(len, by)))
 R = lambda n, lo, hi: torch.empty(n, 1, 1, 1, device=D).uniform_(lo, hi)
 def pick(cls): return torch.tensor([random.choice(real[c]) if random.random() < .85 else random.choice(by[c]) for c in cls], device=D)
@@ -35,13 +36,17 @@ def batch(n):
     g = g @ h.transpose(1, 2); g = (g[..., :2] / g[..., 2:]).view(n, H, W, 2)
     x = F.grid_sample(cv, g, align_corners=False, padding_mode='border')
     s = random.choice([1, 1, .6, .45, .35, .28])                                                    # 遠拍時牌很小
-    if s < 1: x = F.interpolate(F.interpolate(x, scale_factor=s, mode='area'), (H, W), mode='bilinear')
+    sy = s * random.choice([1, 1, .75, .55])                                                        # 斜看時高度的細節更少
+    if sy < 1: x = F.interpolate(F.interpolate(x, (max(12, int(H * sy)), max(12, int(W * s))), mode='area'), (H, W), mode='bilinear')
+    if random.random() < .35: k = torch.tensor(motion(random.randint(3, 11)), device=D); x = F.conv2d(F.pad(x, (len(k) // 2,) * 4, mode='replicate'), k.expand(3, 1, -1, -1).contiguous(), groups=3)
     gray = x.mean(1, True); x = gray + (x - gray) * R(n, .15, 1.6)
+    warm = (torch.rand(n, 1, 1, 1, device=D) < .35).float() * R(n, .2, 1); x = x * (1 - warm * torch.tensor([0., .13, .45], device=D).view(1, 3, 1, 1))   # 黃光
     x = x * (1 + torch.randn(n, 3, 1, 1, device=D) * .1); x = (x - .5) * R(n, .5, 1.4) + .5 + R(n, -.25, .15)
     gl = F.interpolate(torch.rand(n, 1, 4, 3, device=D), (H, W), mode='bicubic'); x = x * (1 - gl * R(n, 0, .45)) + (gl > .85).float() * R(n, -.4, .5).clamp(min=0) * gl
     if random.random() < .3: x = F.avg_pool2d(x, 3, 1, 1)
     x = (x + torch.randn_like(x) * R(n, 0, .06)).clamp(0, 1)
     Yt = torch.tensor(y, device=D).long(); Yt[neg] = 42
+    art = torch.rand(n, device=D) < .05; x[art] = (PIC[torch.randint(0, len(PIC), (int(art.sum()),), device=D)] * R(int(art.sum()), .5, 1.1) + torch.randn(int(art.sum()), 3, H, W, device=D) * .03).clamp(0, 1); Yt[art] = 42
     solid = torch.rand(n, device=D) < .03; x[solid] = (torch.rand(int(solid.sum()), 3, 1, 1, device=D) * torch.tensor([.8, .75, .55], device=D).view(1, 3, 1, 1) + torch.randn(int(solid.sum()), 3, H, W, device=D) * .05).clamp(0, 1); Yt[solid] = 42
     return x, Yt
 net = Classifier().to(D)

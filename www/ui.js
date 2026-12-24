@@ -39,33 +39,79 @@ let nm = t => t < 34 ? Engine.name(t) : Engine.FLO[t - 34];
 const pic = t => `<svg viewBox="0 0 60 80" aria-hidden="true"><use href="#t${t}"/></svg>`;
 const mini = t => `<span class="s" role="img" aria-label="${nm(t)}">${pic(t)}</span>`;
 
-/* ---------- 拍照與辨識（全部在本機） ---------- */
-$('native').hidden = !matchMedia('(pointer:coarse)').matches;
-let ready = false;
-const setReady = on => { ready = on; for (const id of ['live', 'snap', 'file']) $(id).disabled = !on; for (const id of ['native', 'pick']) $(id).classList.toggle('off', !on); };
-let Page;                                          // { scope(), hint(), wide(), apply(boxes, scope) }
-function startUI(p) {
-  Page = p; setReady(false); say('正在載入辨識模型…');
-  Recog.load().then(() => { setReady(true); say(Page.hint()); }, () => say('辨識模型沒有載入。請連上網路重新開啟一次，或先用手動點牌。', true));
+/* ---------- 辨識（全部在本機，優先在背景執行） ---------- */
+let ready = false, worker = null, seq = 0;
+const jobs = new Map(), wait = ms => new Promise(r => setTimeout(r, ms));
+const ask = (m, tr = []) => new Promise((ok, no) => { const id = ++seq; jobs.set(id, { ok, no }); worker.postMessage({ id, ...m }, tr); });
+async function loadModel() {
+  if (window.Worker && window.OffscreenCanvas) try {
+    worker = new Worker('worker.js');
+    worker.onmessage = ({ data: d }) => { const j = jobs.get(d.id); jobs.delete(d.id); if (j) d.err ? j.no(Error(d.err)) : j.ok(d.boxes); };
+    worker.onerror = e => { for (const j of jobs.values()) j.no(Error(e.message || 'worker')); jobs.clear(); };
+    return await Promise.race([ask({}), wait(40000).then(() => { throw Error('timeout'); })]);
+  } catch { worker?.terminate(); worker = null; jobs.clear(); }
+  await Recog.load();
+}
+async function see(c, side) {
+  let b;
+  if (worker) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height); b = await ask({ px: d.data.buffer, w: c.width, h: c.height, side }, [d.data.buffer]); }
+  else b = await Recog.run(c, side);
+  for (const q of b) { if (!Page.flowers) { q.P[42] += q.P.subarray(34, 42).reduce((x, y) => x + y, 0) * .5; q.P.fill(0, 34, 42); } Taught.apply(q); Recog.label(q); }
+  return b;
 }
 
-function grab(src, w, h, crop) {
-  const [sx, sy, sw, sh] = crop || [0, 0, w, h], k = Math.min(1, 2600 / Math.max(sw, sh)), c = document.createElement('canvas');
+// 你更正過的牌：記住它的特徵，下次看到很像的就照你說的認
+const Taught = {
+  L: (() => { try { return JSON.parse(localStorage.getItem('mahjong-taught')) || []; } catch { return []; } })().map(([t, s]) => ({ t, s, f: Float32Array.from(atob(s), c => (c.charCodeAt(0) << 24 >> 24) / 127) })),
+  save() { try { localStorage.setItem('mahjong-taught', JSON.stringify(this.L.map(q => [q.t, q.s]))); } catch {} },
+  add(t, f) {
+    if (!f) return false; const mx = Math.max(...f.map(Math.abs)) || 1, b = Int8Array.from(f, v => Math.round(v / mx * 127)), z = Math.hypot(...b);
+    this.L.push({ t, s: btoa(String.fromCharCode(...new Uint8Array(b.buffer))), f: Float32Array.from(b, v => v / z) }); if (this.L.length > 80) this.L.shift(); this.save(); return true;
+  },
+  apply(b) {
+    if (!this.L.length || !b.f) return; const z = Math.hypot(...b.f), best = new Map(); let m = 0;
+    for (const q of this.L) { let s = 0, n = 0; for (let i = 0; i < q.f.length; i++) { s += q.f[i] * b.f[i]; n += q.f[i] * q.f[i]; } s /= z * Math.sqrt(n); best.set(q.t, Math.max(best.get(q.t) || 0, s)); m = Math.max(m, s); }
+    const w = Math.min(1, Math.max(0, (m - TEACH[0]) / (TEACH[1] - TEACH[0]))) * .95; if (!w) return;
+    let sum = 0; for (const s of best.values()) sum += Math.exp((s - m) * 60);
+    for (let j = 0; j < 43; j++) b.P[j] *= 1 - w; for (const [t, s] of best) b.P[t] += w * Math.exp((s - m) * 60) / sum;
+  },
+  clear() { this.L = []; this.save(); },
+};
+const TEACH = [.86, .94];
+const SURE = .6;
+
+const setReady = on => { ready = on; for (const id of ['live', 'file']) $(id).disabled = !on; $('pick').classList.toggle('off', !on); };
+let Page;                                          // 由各玩法的頁面提供，見 startUI
+function startUI(p) {
+  Page = p; setReady(false); say('正在載入辨識模型…');
+  loadModel().then(() => { setReady(true); say(''); }, () => say('辨識模型沒有載入。請連上網路重新開啟一次，或先用手動點牌。', true));
+}
+
+function grab(src, w, h, crop, max = 2600) {
+  const [sx, sy, sw, sh] = crop || [0, 0, w, h], k = Math.min(1, max / Math.max(sw, sh)), c = document.createElement('canvas');
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
-  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
   return c;
 }
-async function fromFile(input) {
-  const f = input.files[0]; input.value = '';
+/* 照片：鏡頭不能用時的備案 */
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
   if (!f || !ready) return;
-  const url = URL.createObjectURL(f), im = new Image();
+  const url = URL.createObjectURL(f), im = new Image(), scope = Page.scope();
   let c = null;
   try { im.src = url; await im.decode(); c = grab(im, im.naturalWidth, im.naturalHeight); } catch { say('這張照片打不開，請改用 JPG 或 PNG。', true); }
-  URL.revokeObjectURL(url);
-  if (c) await recognise(c);
+  URL.revokeObjectURL(url); if (!c) return;
+  setReady(false); preview(c, []); say('辨識中…'); await wait(30);
+  try { let b = await see(c); b = scope === 'mine' ? ownTiles(b, c) : b; preview(c, b); Page.photo(b, scope); }
+  catch (err) { console.error(err); say('這次沒有辨識成功，請換一張。', true); }
+  setReady(true);
+};
+const fits = n => n === Page.base || n === Page.base + 1;
+// 自己的牌：先看同一排夠不夠，不夠才把另外幾排（吃碰）算進來
+function ownTiles(b, c) {
+  const all = Recog.mine(b, c.width, c.height), line = all.filter(q => q.line !== false), r = fits(Page.parse(line).n) ? line : all;
+  r.edge = all.edge; return Object.assign(Recog.assign(r, Page.caps()), { edge: all.edge });
 }
-$('snap').onchange = e => fromFile(e.target);
-$('file').onchange = e => fromFile(e.target);
 
 // 把照片和辨識結果畫在一起，方便核對
 function preview(src, boxes) {
@@ -82,39 +128,6 @@ function preview(src, boxes) {
   }
   $('shot').hidden = false;
 }
-const SURE = .6;
-async function recognise(src) {
-  const scope = Page.scope();
-  setReady(false); preview(src, []); say('辨識中…');
-  await new Promise(r => setTimeout(r, 30));
-  try { const b = await Recog.run(src); preview(src, b); Page.apply(b, scope); }
-  catch (e) { console.error(e); say('這次沒有辨識成功，請再拍一張。', true); }
-  setReady(true);
-}
-/* 即時相機 */
-let stream = null;
-const closeCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; $('vid').srcObject = null; if ($('cam').open) $('cam').close(); };
-function frame() {
-  // 取景框：手牌用寬扁框，桌面用整個畫面
-  const v = $('vid'), box = $('view').getBoundingClientRect(), k = Math.min(box.width / v.videoWidth, box.height / v.videoHeight) || 1;
-  const w = v.videoWidth * k, h = v.videoHeight * k, fw = w * .96, fh = Page.wide() ? Math.min(h * .9, fw * .42) : h * .96;
-  const x = (box.width - fw) / 2, y = (box.height - fh) / 2;
-  Object.assign($('frame').style, { left: x + 'px', top: y + 'px', width: fw + 'px', height: fh + 'px' });
-  return [(x - (box.width - w) / 2) / k, (y - (box.height - h) / 2) / k, fw / k, fh / k];
-}
-$('live').onclick = async () => {
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } } });
-    $('vid').srcObject = stream; $('camNote').textContent = Page.wide() ? '把整排牌放進黃框' : '把牌河放進黃框';
-    $('cam').showModal(); await $('vid').play(); frame();
-  } catch (e) { closeCam(); say(e && e.name === 'NotFoundError' ? '找不到相機，請改用「選照片」。' : '相機沒有開啟。請在 iPhone 設定允許使用相機，或改用「選照片」。', true); }
-};
-$('vid').onresize = frame; addEventListener('resize', () => stream && frame());
-$('camX').onclick = closeCam; $('cam').addEventListener('close', closeCam);
-$('camGo').onclick = () => {
-  const v = $('vid'); if (!v.videoWidth) return;
-  const c = grab(v, v.videoWidth, v.videoHeight, frame()); closeCam(); recognise(c);
-};
 
 // 一堆三或四張若能組成吃、碰、槓就回傳它
 function asMeld(l) {

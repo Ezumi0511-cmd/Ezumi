@@ -2,18 +2,19 @@
 const Recog = (() => {
   const CW = 64, CH = 80, N = 48;               // 分類輸入大小、一次最多幾張
   let det, cls, loading;
+  const base = typeof document === 'undefined' ? self.location.href : document.baseURI;
   const bytes = async u => { const r = await fetch(u); if (!r.ok && r.status !== 0) throw Error(u); return new Uint8Array(await r.arrayBuffer()); };
   function load() {
     return loading ??= (async () => {
       ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error';
-      ort.env.wasm.wasmPaths = new URL('ort/', document.baseURI).href;
+      ort.env.wasm.wasmPaths = new URL('ort/', base).href;
       const [w, d, c] = await Promise.all(['ort/ort-wasm-simd-threaded.wasm', 'model/det.onnx', 'model/cls.onnx'].map(bytes));
       ort.env.wasm.wasmBinary = w.buffer;
       const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
       det = await ort.InferenceSession.create(d, o); cls = await ort.InferenceSession.create(c, o);
     })().catch(e => { loading = null; throw e; });
   }
-  const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; return [c, x]; };
+  const canvas = (w, h) => { const c = typeof document === 'undefined' ? new OffscreenCanvas(w, h) : document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; return [c, x]; };
   // 大幅縮小時逐次減半，避免細線條消失
   function resize(src, sx, sy, sw, sh, w, h) {
     let [c, x] = canvas(sw > 2 * w ? Math.ceil(sw / 2) : w, sh > 2 * h ? Math.ceil(sh / 2) : h);
@@ -58,49 +59,118 @@ const Recog = (() => {
     };
     return t === 4 ? Math.min(part(.1, .4), part(.6, .9)) > .62 : part(.1, .9) > .72;
   }
-  async function classify(src, boxes) {
-    // 先縮到牌寬約 128 像素，再逐張轉正裁切；正放與倒放各算一次取平均
-    const mw = boxes.map(b => b.w).sort((a, b) => a - b)[boxes.length >> 1], k = Math.min(1, 110 / mw);
-    const img = k < 1 ? resize(src, 0, 0, src.width, src.height, Math.round(src.width * k), Math.round(src.height * k)) : src;
-    const [, x] = canvas(CW, CH), m = CW * CH;
+  // 逐張轉正裁切；正放與倒放各算一次取平均。turn：改用轉 90 度的方向（牌被壓扁時長短邊會看反）
+  async function read(img, k, boxes, turn) {
+    const [, x] = canvas(CW, CH), m = CW * CH, out = [];
     for (let s = 0; s < boxes.length; s += N) {
       const part = boxes.slice(s, s + N), buf = new Float32Array(part.length * 2 * 3 * m);
       part.forEach((b, i) => {
+        const a = b.a + (turn ? Math.PI / 2 : 0), w = turn ? b.l : b.w, l = turn ? b.w : b.l;
         for (let f = 0; f < 2; f++) {
           x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#777'; x.fillRect(0, 0, CW, CH);
-          x.translate(CW / 2, CH / 2); x.scale(CW / (b.w * k * 1.03), CH / (b.l * k * 1.03)); x.rotate(-(b.a - Math.PI / 2) + f * Math.PI);
-          // 長邊是直的：先轉正再依牌的比例縮放
+          x.translate(CW / 2, CH / 2); x.scale(CW / (w * k * 1.03), CH / (l * k * 1.03)); x.rotate(-(a - Math.PI / 2) + f * Math.PI);
           x.drawImage(img, -b.x * k, -b.y * k);
           chw(x.getImageData(0, 0, CW, CH).data, buf, (i * 2 + f) * 3 * m, m);
         }
       });
-      const o = (await cls.run({ x: new ort.Tensor('float32', buf, [part.length * 2, 3, CH, CW]) })).y.data;
+      const r = await cls.run({ x: new ort.Tensor('float32', buf, [part.length * 2, 3, CH, CW]) }), o = r.y.data, F = r.f.data, d = F.length / part.length / 2;
       part.forEach((b, i) => {
-        const p = new Float32Array(43);
-        for (let f = 0; f < 2; f++) { const r = o.subarray((i * 2 + f) * 43, (i * 2 + f + 1) * 43), mx = Math.max(...r); let z = 0; for (const v of r) z += Math.exp(v - mx); r.forEach((v, j) => p[j] += Math.exp(v - mx) / z / 2); }
-        const q = p.subarray(0, 42); b.t = q.indexOf(Math.max(...q)); b.p = p[b.t]; b.no = p[42];
-        if (b.t < 27 && b.t % 9 === 4) b.red = redFive(buf, i * 2 * 3 * m, b.t);
+        const P = new Float32Array(43), f = new Float32Array(d);
+        for (let q = 0; q < 2; q++) { const v = o.subarray((i * 2 + q) * 43, (i * 2 + q + 1) * 43), mx = Math.max(...v); let z = 0; for (const u of v) z += Math.exp(u - mx); v.forEach((u, j) => P[j] += Math.exp(u - mx) / z / 2); for (let j = 0; j < d; j++) f[j] += F[(i * 2 + q) * d + j]; }
+        const z = Math.hypot(...f); for (let j = 0; j < d; j++) f[j] /= z;
+        out.push({ P, f, red: [4, 13, 22].map(t => redFive(buf, i * 2 * 3 * m, t)) });
       });
     }
-    return boxes.filter(b => b.no < (b.s > .5 ? .9 : .5));   // 位置很確定時，只有非常肯定不是牌才丟掉
+    return out;
   }
-  // 傳入 canvas，回傳 [{t, p, x, y, w, l, a}]
-  async function run(src) {
+  const top = P => { let t = 0; for (let j = 1; j < 42; j++) if (P[j] > P[t]) t = j; return t; };
+  const label = b => { b.t = top(b.P); b.p = b.P[b.t]; b.no = b.P[42]; b.red = b.t < 27 && b.t % 9 === 4 && b.reds[b.t / 9 | 0]; return b; };
+  async function classify(src, boxes) {
+    // 先縮到牌寬約 110 像素
+    const mw = mid(boxes.map(b => b.w)), k = Math.min(1, 110 / mw);
+    const img = k < 1 ? resize(src, 0, 0, src.width, src.height, Math.round(src.width * k), Math.round(src.height * k)) : src;
+    (await read(img, k, boxes)).forEach((r, i) => label(Object.assign(boxes[i], { P: r.P, f: r.f, reds: r.red })));
+    const odd = boxes.filter(b => b.p < .6 && b.l < b.w * 1.15);
+    if (odd.length) (await read(img, k, odd, true)).forEach((r, i) => { const b = odd[i]; if (r.P[top(r.P)] > b.p + .15) label(Object.assign(b, { P: r.P, f: r.f, reds: r.red, a: b.a + Math.PI / 2, w: b.l, l: b.w })); });
+    // 位置很確定是牌時，「不是牌」的比重調低，全白的「白」才不會被當成不確定
+    return boxes.filter(b => b.no < (b.s > .5 ? .97 : .5)).map(b => { if (b.s <= .5) return b; const z = 1 - b.P[42] * .75; for (let j = 0; j < 42; j++) b.P[j] /= z; b.P[42] *= .25 / z; return label(b); });
+  }
+  const mid = l => l.slice().sort((a, b) => a - b)[l.length >> 1];
+  // 傳入 canvas，回傳 [{t, p, x, y, w, l, a, P, f}]。side：第一次偵測的長邊像素
+  async function run(src, side = 960) {
     await load();
     const all = [0, 0, src.width, src.height];
-    let b = await detect(src, all, 960);
+    let b = await detect(src, all, side);
     if (b.length) {                              // 牌太小或太大就對準有牌的範圍再看一次
-      const px = b.map(q => q.px).sort((x, y) => x - y)[b.length >> 1];
+      const px = mid(b.map(q => q.px));
       if (px < 34 || px > 85) {
         const m = Math.max(...b.map(q => q.l)), x0 = Math.max(0, Math.min(...b.map(q => q.x)) - m * 1.2), y0 = Math.max(0, Math.min(...b.map(q => q.y)) - m * 1.2);
         const x1 = Math.min(src.width, Math.max(...b.map(q => q.x)) + m * 1.2), y1 = Math.min(src.height, Math.max(...b.map(q => q.y)) + m * 1.2);
-        const mw = b.map(q => q.w).sort((x, y) => x - y)[b.length >> 1], side = Math.min(1600, Math.max(320, Math.max(x1 - x0, y1 - y0) * 48 / mw));
-        const c = await detect(src, [x0, y0, x1 - x0, y1 - y0], side); const sure = l => l.reduce((a, q) => a + q.s, 0) / (l.length || 1);
+        const z = Math.min(1600, Math.max(320, Math.max(x1 - x0, y1 - y0) * 48 / mid(b.map(q => q.w))));
+        const c = await detect(src, [x0, y0, x1 - x0, y1 - y0], z), sure = l => l.reduce((a, q) => a + q.s, 0) / (l.length || 1);
         // 牌太大時第一次常多框，不能用張數比較，改看平均把握程度
         if (px > 85 ? c.length && sure(c) > sure(b) - .05 : c.length >= b.length * .8) b = c;
       }
     } else b = await detect(src, all, 480);
+    if (b.length && b.length < 5) {              // 只有一兩張時多半是近拍：縮小再看，避免一張大牌被切成幾塊
+      const big = Math.max(...b.map(q => q.w)) / Math.max(src.width, src.height);
+      for (const z of [side * .5, side * .28]) if (big * z > 28) for (const q of await detect(src, all, Math.max(224, Math.round(z)))) {
+        const inside = b.filter(p => Math.abs(p.x - q.x) < q.l * .5 && Math.abs(p.y - q.y) < q.l * .5);
+        if (!inside.length || inside.every(p => p.w * p.l < q.w * q.l * .7) || inside.length === 1 && q.s > inside[0].s + .05) if (q.s > (inside.length ? .35 : .5)) b = b.filter(p => !inside.includes(p)).concat(q);
+      }
+    }
     return b.length ? classify(src, b) : [];
+  }
+  // 只留自己的牌：同一排、大小相近。頭像、別人的牌、露出一半的牌都不算
+  function mine(boxes, W, H) {
+    if (boxes.length < 3) return boxes.filter(b => !cut(b, W, H));
+    // 依「和誰並排」分排：沿牌的左右方向，中心高度差不到半張
+    const side = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, up = Math.abs(dx * Math.cos(p.a) + dy * Math.sin(p.a)), z = q.w / p.w * (q.l / p.l); return z > .5 && z < 2 && up < .5 * Math.min(p.l, q.l) && Math.hypot(dx, dy) < 2.6 * Math.max(p.w, q.w); };
+    const g = boxes.map((_, i) => i), f = i => g[i] === i ? i : g[i] = f(g[i]);
+    boxes.forEach((p, i) => boxes.forEach((q, j) => { if (j > i && side(p, q) && side(q, p)) g[f(i)] = f(j); }));
+    const rows = new Map(); boxes.forEach((b, i) => { const k = f(i); rows.has(k) || rows.set(k, []); rows.get(k).push(b); });
+    // 照片裡最像手牌的一排：張數多、牌大
+    const L = [...rows.values()], area = l => mid(l.map(b => b.w * b.l)), main = L.reduce((a, l) => l.length * Math.sqrt(area(l)) > a.length * Math.sqrt(area(a)) ? l : a);
+    if (main.length < 3) return boxes.filter(b => !cut(b, W, H));
+    const A = area(main), v = main.map(b => b.a), up = v[v.length >> 1], ux = Math.cos(up), uy = Math.sin(up), xs = main.map(b => b.x * -uy + b.y * ux), n = main.length, my = main.reduce((a, b) => a + b.x * ux + b.y * uy, 0) / n, mx = xs.reduce((a, b) => a + b, 0) / n;
+    const vx = xs.reduce((a, x) => a + (x - mx) ** 2, 0) || 1, k = main.reduce((a, b, i) => a + (xs[i] - mx) * (b.x * ux + b.y * uy - my), 0) / vx, ml = mid(main.map(b => b.l));
+    let edge = false;
+    const keep = L.flatMap(l => {
+      const z = area(l) / A, line = l === main || z > .55 && z < 1.8 && l.every(b => Math.abs(b.x * ux + b.y * uy - my - k * (b.x * -uy + b.y * ux - mx)) < .55 * ml);
+      if (!line && !(l.length >= 3 && z > .78 && z < 1.35)) return [];      // 另外一整排要和手牌差不多大
+      return l.filter(b => { b.line = line; if (!cut(b, W, H)) return true; if (line) edge = true; return false; });
+    });
+    keep.edge = edge; return keep;                                         // edge：手牌這排有牌被畫面切到
+  }
+  // 牌有沒有被畫面邊緣切到
+  const cut = (b, W, H) => { const c = Math.abs(Math.cos(b.a)), s = Math.abs(Math.sin(b.a)), hx = (b.l * c + b.w * s) / 2, hy = (b.l * s + b.w * c) / 2; return b.x - hx < -.12 * b.w || b.y - hy < -.12 * b.w || b.x + hx > W + .12 * b.w || b.y + hy > H + .12 * b.w; };
+
+  /* ---------- 多幀投票 ---------- */
+  // caps[t]：這種牌最多還能有幾張。把握高的先選，超過張數就改用次高的
+  function assign(boxes, caps) {
+    const left = caps.slice(), order = boxes.map((_, i) => i).sort((a, b) => boxes[b].p - boxes[a].p);
+    for (const i of order) {
+      const b = boxes[i]; let t = -1, z = 1e-6;
+      for (let j = 0; j < 42; j++) { if (left[j] > 0) { z += b.P[j]; if (t < 0 || b.P[j] > b.P[t]) t = j; } }
+      if (t < 0) continue;
+      left[t]--; b.t = t; b.p = b.P[t] / (z + b.P[42]); b.red = t < 27 && t % 9 === 4 && !!b.reds[t / 9 | 0];
+    }
+    return boxes;
+  }
+  const flat = b => groups(b).flat();
+  // frames：最近幾幀的牌。張數與分堆相同的幀逐張平均；回傳 {boxes, n: 參與的幀數}
+  function fuse(frames, caps) {
+    const T = new Map();
+    for (const f of frames) { if (!f.length) continue; const g = groups(f), s = f.length + ''; T.has(s) || T.set(s, []); T.get(s).push(g.flat()); }
+    let best = null; for (const l of T.values()) if (!best || l.length >= best.length) best = l;
+    if (!best) return { boxes: [], n: 0 };
+    const last = T.get((frames.at(-1) || []).length + ''); if (last && last.length >= 3) best = last;      // 張數剛變時，新的連續看到三次就換新的
+    const now = best.at(-1).map(b => ({ ...b, P: new Float32Array(43), f: new Float32Array(b.f.length), reds: [0, 0, 0] })), use = [];
+    // 順序對得上才能逐張平均（分堆不同時順序會變）
+    for (const f of best) { let same = 0; f.forEach((b, i) => { if (b.t === best.at(-1)[i].t) same++; }); if (same >= f.length * .7) use.push(f); }
+    for (const f of use) f.forEach((b, i) => { const q = now[i]; for (let j = 0; j < 43; j++) q.P[j] += b.P[j] / use.length; for (let j = 0; j < q.f.length; j++) q.f[j] += b.f[j] / use.length; b.reds.forEach((r, j) => q.reds[j] += r / use.length); });
+    for (const q of now) { q.reds = q.reds.map(r => r > .5); label(q); }
+    return { boxes: assign(now, caps), n: use.length };
   }
   // 依距離分堆：靠在一起的算同一堆，堆內由左到右排
   function groups(b) {
@@ -113,5 +183,5 @@ const Recog = (() => {
     const m = new Map(); b.forEach((p, i) => { const k = f(i); m.has(k) || m.set(k, []); m.get(k).push(p); });
     return [...m.values()].map(l => l.sort((p, q) => { const h = Math.min(p.l, q.l); return Math.abs(p.y - q.y) > h * .6 ? p.y - q.y : p.x - q.x; })).sort((p, q) => q.length - p.length);
   }
-  return { load, run, groups };
+  return { load, run, groups, mine, cut, fuse, assign, label };
 })();

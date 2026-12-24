@@ -87,6 +87,23 @@ _m = np.zeros((TH, TW), np.uint8); cv2.rectangle(_m, (9, 0), (TW - 10, TH - 1), 
 for _p in ((9, 9), (TW - 10, 9), (9, TH - 10), (TW - 10, TH - 10)): cv2.circle(_m, _p, 9, 255, -1)
 MASK = _m
 
+def picture(w, h):
+    """像頭像、圖示的彩色圖塊：有圓角、有臉有色塊，但不是牌。"""
+    n = random.choice([2, 3, 4, 6]); f = cv2.resize(np.random.randint(0, 256, (n, n, 3)).astype(np.uint8), (w, h), interpolation=random.choice([cv2.INTER_CUBIC, cv2.INTER_LINEAR, cv2.INTER_NEAREST]))
+    if random.random() < .6:                               # 膚色圓臉、頭髮、眼睛
+        skin = (random.randint(225, 255), random.randint(195, 235), random.randint(170, 215)); hair = tuple(np.random.randint(0, 256, 3).tolist()); c = (int(w * random.uniform(.4, .6)), int(h * random.uniform(.45, .65))); r = int(min(w, h) * random.uniform(.25, .42))
+        cv2.circle(f, (c[0], c[1] - r // 3), int(r * 1.25), hair, -1); cv2.circle(f, c, r, skin, -1); cv2.ellipse(f, (c[0], c[1] - r // 2), (r, r // 2), 0, 180, 360, hair, -1)
+        for k in (-1, 1): cv2.circle(f, (c[0] + k * r // 2, c[1] + r // 8), max(1, r // 6), tuple(np.random.randint(0, 200, 3).tolist()), -1)
+    elif random.random() < .5:                             # 有字的按鈕。不可用淺底加圓圈或留白，那就像一筒和白
+        cv2.putText(f, random.choice(['OK', '12', 'x2', 'VIP', '168']), (w // 8, h * 2 // 3), 0, w / 60, tuple(np.random.randint(0, 256, 3).tolist()), 2)
+    return f
+
+def motion(n):
+    """手晃的線性模糊核。"""
+    n += 1 - n % 2; k = np.zeros((n, n), np.float32); a = random.uniform(0, math.pi); r = n // 2
+    cv2.line(k, (round(r - r * math.cos(a)), round(r - r * math.sin(a))), (round(r + r * math.cos(a)), round(r + r * math.sin(a))), 1.)
+    return k / k.sum()
+
 def scene(bank, S=640):
     """回傳影像與每張正面牌的 (cx, cy, 長邊, 短邊, 長軸角度)。bank：{類別: [圖…]}"""
     im = background(S); used = np.zeros((S // 4, S // 4), np.uint8); quads = []
@@ -100,8 +117,12 @@ def scene(bank, S=640):
         H = cv2.getPerspectiveTransform(src, src + np.random.uniform(-j, j, (4, 2)).astype(np.float32))
         im = cv2.warpPerspective(im, H, (S, S), borderMode=cv2.BORDER_REFLECT)
     allowed = list(bank)
+    for _ in range(random.choice([0, 1, 2, 5])):             # 和牌差不多大的頭像與圖示
+        w = max(10, int(w0 * random.uniform(.7, 1.7))); h = int(w * random.uniform(.9, 1.4)); x, y = random.randint(0, max(1, S - w - 1)), random.randint(0, max(1, S - h - 1))
+        im[y:y + h, x:x + w] = picture(w, h)[:S - y, :S - x]; used[y // 4:(y + h) // 4, x // 4:(x + w) // 4] = 1
     for _ in range(random.randint(1, 7) if style < .85 else random.randint(1, 4)):
-        w = w0 * random.uniform(.92, 1.08); h = w * random.uniform(1.18, 1.5)
+        slant = random.random() < .4                         # 牌立著、鏡頭斜看：牌面被壓扁，甚至比寬還矮
+        w = w0 * random.uniform(.92, 1.08); h = w * (random.uniform(.68, 1.2) if slant else random.uniform(1.18, 1.5))
         cols, rows = random.choice([(random.randint(8, 18), 1), (random.randint(8, 18), 1), (random.randint(1, 6), 1), (random.randint(3, 9), random.randint(2, 4)), (1, 1)])
         gap = random.choice([0, 0, random.uniform(0, w * .12), random.uniform(0, w * .6)]); rg = random.uniform(0, h * .3)
         a = random.choice([0, 0, 0, 90, 180, 270]) + random.gauss(0, 7) if random.random() < .85 else random.uniform(0, 360)
@@ -123,7 +144,7 @@ def scene(bank, S=640):
                 group.append(pts)
         for pts in group: cv2.fillConvexPoly(used, (pts / 4).astype(np.int32), 1)
         if sides:                                           # 牌的厚度：整組先畫側面，再畫牌面
-            dv = np.float32([0, (1 if near else -1) * h * random.uniform(.12, .3)])
+            dv = np.float32([0, (1 if near else -1) * (w * random.uniform(.2, .7) if slant else h * random.uniform(.12, .3))])
             for col, k in ((back, 1), ((214, 206, 186), .55)):
                 for pts in group: cv2.fillConvexPoly(im, cv2.convexHull(np.concatenate([pts, pts + dv * k]).astype(np.int32)), col)
         for pts in group:
@@ -149,7 +170,11 @@ def scene(bank, S=640):
         g = np.zeros((S, S), np.float32); cv2.ellipse(g, tuple(np.random.randint(0, S, 2).tolist()), (random.randint(8, 70), random.randint(4, 30)), random.randint(0, 180), 0, 360, 1, -1)
         f += cv2.GaussianBlur(g, (0, 0), random.uniform(3, 14))[..., None] * random.uniform(40, 200)
     f = (f * np.random.uniform(.82, 1.14, 3) - 128) * random.uniform(.65, 1.3) + 128 + random.uniform(-45, 30)
+    if random.random() < .35: f = f * np.array([random.uniform(1, 1.1), random.uniform(.84, .98), random.uniform(.5, .85)])   # 黃光
     if random.random() < .5: f = cv2.GaussianBlur(f, (0, 0), random.uniform(.3, 1.3))
+    if random.random() < .3: f = cv2.filter2D(f, -1, motion(random.randint(3, max(4, int(w0 * .16)))))
+    if random.random() < .15:                                # 拍螢幕的摩爾紋
+        yy, xx = np.mgrid[0:S, 0:S].astype(np.float32); t = random.uniform(0, math.pi); f *= 1 + random.uniform(.02, .1) * np.sin((xx * math.cos(t) + yy * math.sin(t)) * random.uniform(.15, 2.5))[..., None] * np.random.uniform(.4, 1, 3).astype(np.float32)
     f += np.random.randn(S, S, 1) * random.uniform(0, 9)
     im = np.clip(f, 0, 255).astype(np.uint8)
     if random.random() < .6: im = cv2.imdecode(cv2.imencode('.jpg', im, [1, random.randint(35, 92)])[1], 1)
