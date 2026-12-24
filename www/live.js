@@ -30,7 +30,7 @@ const Live = (() => {
     try {
       stream = await openCam(); if (my !== tok) return stop();
       $('vid').srcObject = stream; if (!$('cam').open) $('cam').showModal(); reset(null); status('正在開鏡頭…');
-      await Promise.race([$('vid').play(), wait(4000)]);        // 有些瀏覽器不回應 play()，畫面有了就開始
+      await Promise.race([$('vid').play().catch(() => {}), wait(4000)]);        // 有些瀏覽器不回應 play()，畫面有了就開始
     } catch (e) { stop(); return say(e && e.name === 'NotFoundError' ? '找不到相機，請改用照片或手動點牌。' : '相機沒有開啟。請在 iPhone 設定允許使用相機，或改用照片。', true); }
     if (my !== tok) return;
     navigator.wakeLock?.request('screen').then(w => { if (my === tok) wake = w; else w.release(); }, () => {});   // 不必等它
@@ -53,7 +53,7 @@ const Live = (() => {
       if (my !== tok || st !== stage() || pick || claim) continue;
       const c = { width: W, height: H }; for (const q of b) { q.x = q.x * k + zone[0] * W; q.y = q.y * k + zone[1] * H; q.w *= k; q.l *= k; }
       if (hand) {
-        const m = Recog.mine(b, W, H);
+        const m = ownTiles(b, c);
         if (m.length > 3) { const l = Math.max(...m.map(q => q.l)), y0 = Math.max(0, Math.min(...m.map(q => q.y)) - l * 1.5), y1 = Math.min(H, Math.max(...m.map(q => q.y)) + l * 1.5); roi = (y1 - y0) < H * .7 ? [0, y0 / H, 1, (y1 - y0) / H] : null; } else { if (roi && zone === roi) since = 9; roi = null; }
       }
       try { ({ mine, cut: play, draw: play, other: play, table, dora })[st](b, c, st); } catch (e) { console.error(e); hist = []; single = []; status('這一幀讀不出來，繼續看', true); }
@@ -78,9 +78,9 @@ const Live = (() => {
     flash(text || `認出 ${p.n} 張${p.g.unsure.length ? '，有「?」的請核對' : ''}`); stale = null; reset();
   }
   // 整排手牌都在畫面裡時，和記錄的手牌比較：少一張就是打出，多一張就是進牌
-  function compare(b, c) {
+  function compare(b, c, st) {
     const H = Page.hand().c, nH = sum(H), own = ownTiles(b, c);
-    if (own.length < 2 || own.length < nH - 4) return null;
+    if (own.length < (st === 'cut' && nH === 2 && H[own[0]?.t] ? 1 : 2) || own.length < nH - 5) return null;
     const f = Recog.fuse(push(hist, own), Page.caps()), p = Page.parse(f.boxes);
     let lost = minus(H, p.g.c), got = minus(p.g.c, H);
     for (const [from, to] of forced) if (lost.includes(to) && got.includes(from)) { lost.splice(lost.indexOf(to), 1); got.splice(got.indexOf(from), 1); }
@@ -89,24 +89,34 @@ const Live = (() => {
       let hit = null; for (const t of got) for (const q of f.boxes) if (q.t === t && q.P[l] > .04 && (!hit || q.P[l] > hit.v)) hit = { t, v: q.P[l] };
       if (hit) { lost.splice(lost.indexOf(l), 1); got.splice(got.indexOf(hit.t), 1); }
     }
-    return { own, n: f.n, p, lost, got, boxes: f.boxes, edge: own.edge };
+    // 三張本來就都在手上，只是排得比較開：不是吃碰，放回手牌
+    const back = l => { for (const t of l) { const i = lost.indexOf(t); if (i >= 0) lost.splice(i, 1); } };
+    const fresh = p.fresh.filter(m => { const ts = Engine.meldTiles(m), l = lost.slice(); if (ts.length < 4 && ts.every(t => { const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); return i >= 0; })) { back(ts); return false; } if (m.k === 'akong' && H[m.t] < 3) { back(m.b.map(q => q.t)); return false; } return true; });
+    // 四張一起消失：蓋起來的暗槓，桌上可能還看得到一兩張
+    for (let t = 0; t < 34; t++) if (H[t] === 4) { const n = lost.filter(x => x === t).length; if (n > 1) for (let i = n; i < 4; i++) lost.push(t); }
+    return { own, n: f.n, p, lost: lost.sort((a, b) => a - b), got, fresh, up: p.up, boxes: f.boxes, edge: own.edge };
   }
   function play(b, c, st) {
     if (st === 'other' && auto() !== 'draw') { overlay([], c.width, c.height); return status(''); }
-    const r = st === 'other' ? null : compare(b, c);
+    const r = st === 'other' ? null : compare(b, c, st);
     if (r) {
       overlay(r.own, c.width, c.height); single = []; if (++gone > 1) stale = null;
       const { lost, got, n, edge } = r, key = lost.length + '-' + got.length, at = t => r.boxes.filter(q => q.t === t).sort((x, y) => x.p - y.p)[0];
       if (st === 'cut') {
-        if (key === '1-0' && !edge) { if (n >= 4) return threw(lost[0], true); return status(`少了 ${nm(lost[0])}，確認中`); }
-        if (key === '0-0') { setOffer(null); return status('打出後會自動接下一步'); }
+        if (key === '1-0' && !edge && !r.up.length && !canAdd(r, lost[0])) { if (n >= 4) return threw(lost[0], true); return status(`少了 ${nm(lost[0])}，確認中`); }
+        if (key === '0-0' && !r.up.length) { setOffer(null); return status('打出後會自動接下一步'); }
       } else {
-        if (key === '0-1') { const q = at(got[0]); if (n >= 3 && q.p >= .5) return drawn(q, true); if (n >= 7) which(q, st); return status(`多了 ${nm(got[0])}，確認中`); }
-        if (key === '0-0') { setOffer(null); return status('等你摸牌。手牌保持在畫面裡就好'); }
-        if (key === '1-1' && !edge) { if (n >= 6) { const q = at(got[0]); Page.drawn(q.t, q.red); src.push(q); Page.out(lost[0]); flash(`你摸 ${tileName(q)}，打 ${nm(lost[0])}`); drew = null; return reset(); } return status('手牌有變，確認中'); }
-        if (!got.length && (lost.length === 2 || lost.length === 3) && !edge && n >= 4) { const o = called(lost); if (o.length) { setOffer({ key: 'call' + lost.join(), html: `<p>少了 ${lost.map(nm).join('、')}。剛才有吃碰嗎？</p>` + o.map((q, i) => btn('called', q.text, i)).join(''), run: i => { const q = o[i]; Page.call(q.k, q.low, q.t); if (q.out !== undefined) Page.out(q.out); drew = null; flash(q.text); reset(); } }); return status(''); } }
+        if (key === '0-1' && !r.up.length && !r.fresh.length) { const q = at(got[0]); if (n >= 3 && q.p >= .5) return drawn(q, true); if (n >= 7) which(q, st); return status(`多了 ${nm(got[0])}，確認中`); }
+        if (key === '0-0' && !r.up.length) { setOffer(null); return status(Page.rin() === 1 ? '等你補牌。手牌保持在畫面裡就好' : '等你摸牌。手牌保持在畫面裡就好'); }
+        if (key === '1-1' && !edge && !r.up.length && !canAdd(r, lost[0])) { if (n >= 6) { const q = at(got[0]); Page.drawn(q.t, q.red); src.push(q); Page.out(lost[0]); flash(`你摸 ${tileName(q)}，打 ${nm(lost[0])}`); drew = null; return reset(); } return status('手牌有變，確認中'); }
       }
-      if (n >= 7 && !edge && fits(r.p.n)) return take(r.p, r.boxes, '手牌和剛才不同，已重新讀取');
+      if (!edge) {
+        const all = guess(r, st), o = all.filter(q => agrees(q, r)), seen = r.fresh.length + r.up.length > 0;
+        if (o.length === 1 && (seen || o[0].sure)) { if (n >= 4) return happen(o[0], at); return status(`${o[0].text}？確認中`); }
+        const l = o.length ? o : all;
+        if (l.length) { if (n < 4) return status('手牌有變，確認中'); setOffer({ key: 'call' + l.map(q => q.text).join(), html: `<p>${lost.length ? `少了 ${lost.map(nm).join('、')}` : ''}${got.length ? `${lost.length ? '，' : ''}多了 ${got.map(nm).join('、')}` : ''}。剛才是哪一種？</p>` + l.map((q, i) => btn('called', q.text, i)).join(''), run: i => happen(l[i], at) }); return status(''); }
+      }
+      if (n >= 7 && !edge && fits(r.p.n) && !r.fresh.some(m => m.b.some(q => q.small))) return take(r.p, r.boxes, '手牌和剛才不同，已重新讀取');
       return status(edge ? '有牌被畫面切到，拿遠一點' : `和記錄的手牌不同：${[lost.length ? '少了 ' + lost.slice(0, 4).map(nm).join('、') : '', got.length ? '多了 ' + got.slice(0, 4).map(nm).join('、') : ''].filter(Boolean).join('，')}`, true);
     }
     hist = [];
@@ -118,7 +128,9 @@ const Live = (() => {
     if (near.t === stale) return status(`這張 ${nm(near.t)} 已經算過，請換下一張`);
     gone = 0; const f = Recog.fuse(push(single, [near]), Page.capsNow()), q = f.boxes[0];
     if (!q) return;
-    if (f.n >= 3 && q.p >= .75 || f.n >= 6 && q.p >= .55) return st === 'other' ? ask(q) : drawn(q);
+    // 白板整張沒有圖案，把握度天生低：連看很多幀都是它、又沒有別的可能，就算數
+    const blank = q.t === 33 && f.n >= 7 && q.p >= .4 && Math.max(...q.P.subarray(0, 33)) < .08;
+    if (f.n >= 3 && q.p >= .75 || f.n >= 6 && q.p >= .55 || blank) return st === 'other' ? ask(q) : drawn(q);
     status(`像是 ${tileName(q)}，拿穩一點`);
     if (single.length >= 8) which(q, st);
   }
@@ -138,6 +150,50 @@ const Live = (() => {
     else { if (lost[0] === lost[1] && lost[1] === lost[2]) out.push({ k: 'kong', low: lost[0], t: lost[0], text: `槓 ${nm(lost[0])}` }); [...new Set(lost)].forEach(t => { const l = lost.slice(); l.splice(l.indexOf(t), 1); pair(l[0], l[1], t); }); }
     return out.slice(0, 6);
   }
+  // 碰過的牌又少一張：可能是打出，也可能是加槓。畫面裡那組碰還是三張就一定是打出
+  const canAdd = (r, t) => !Page.just() && Page.hand().melds.some(m => m.k === 'pon' && m.t === t) && !r.p.shown.some(m => m.k === 'pon' && m.t === t);
+  // 手牌的變化可能是哪些動作造成的：[{do: [[動作, …]], text, sure}]
+  function guess(r, st) {
+    const { lost, got } = r, out = [], H = Page.hand(), same = l => l.length && l.every(t => t === l[0]), g = got[0], uniq = [...new Set(lost)], less = (t, n = 1) => { const l = lost.slice(); for (let i = 0; i < n; i++) l.splice(l.indexOf(t), 1); return l; };
+    const put = (steps, sure) => out.push({ do: steps, sure, text: steps.filter((s, i) => !(s[0] === 'draw' && steps[i + 1]?.[0] === 'kong' && s[1] === steps[i + 1][2])).map(([a, k, low, t]) => a === 'draw' ? `摸 ${nm(k)}` : a === 'out' ? `打 ${nm(k)}` : a === 'kong' ? `${k === 'add' ? '加槓' : '暗槓'} ${nm(low)}` : k === 'chi' ? `吃 ${[0, 1, 2].map(i => nm(low + i)).join('')}` : `${k === 'pon' ? '碰' : '明槓'} ${nm(t)}`).join('，') });
+    if (got.length > 1 || lost.length > 6) return out;
+    const room = H.melds.length < Page.sets, ponned = t => H.melds.some(m => m.k === 'pon' && m.t === t), tail = l => [...(got.length ? [['draw', g]] : []), ...l.map(t => ['out', t])];
+    if (st === 'cut') {
+      if (Page.just()) { if (lost.length === 1 && !got.length) put([['out', lost[0]]], true); return out; }
+      for (const t of uniq) {
+        const k = lost.filter(x => x === t).length;
+        if (k === 4 && room) { const l = less(t, 4); if (l.length <= got.length) put([['kong', 'akong', t], ...tail(l)], true); }
+        else if (ponned(t)) { const l = less(t); if (l.length <= got.length) put([['kong', 'add', t], ...tail(l)]); }
+      }
+      if (lost.length === 1 && !got.length) put([['out', lost[0]]]);
+      return out;
+    }
+    if (!lost.length && !got.length) { for (const t of r.up) put([['draw', t], ['kong', 'add', t]], true); return out; }
+    if (lost.length === 1 && got.length === 1) { put([['draw', g], ['out', lost[0]]]); if (ponned(lost[0])) put([['draw', g], ['kong', 'add', lost[0]]]); return out; }
+    if (!lost.length && got.length === 1) { for (const t of r.up) put([['draw', t], ['kong', 'add', t], ['draw', g]]); return out; }
+    if (!room) return out;
+    for (const t of uniq) {
+      const k = lost.filter(x => x === t).length;
+      if (k === 4 && got.length && lost.length === 4) put([['draw', g], ['kong', 'akong', t]], true);
+      if (k === 3 && less(t, 3).length <= got.length) { const l = less(t, 3); put([['call', 'kong', t, t], ...tail(l)]); put([['draw', t], ['kong', 'akong', t], ...tail(l)]); }
+    }
+    if (!got.length && (lost.length === 2 || lost.length === 3)) for (const q of called(lost)) if (q.k !== 'kong') put([['call', q.k, q.low, q.t], ...(q.out === undefined ? [] : [['out', q.out]])]);
+    return out.slice(0, 7);
+  }
+  // 這個猜測和畫面裡亮出來的牌合不合
+  function agrees(q, r) {
+    const did = q.do.filter(s => s[0] === 'call' || s[0] === 'kong').map(s => s[0] === 'call' ? { k: s[1], t: s[2] } : { k: s[1], t: s[2] });
+    for (const t of r.up) { const i = did.findIndex(m => m.k === 'add' && m.t === t); if (i < 0) return false; did.splice(i, 1); }
+    for (const f of r.fresh) { const i = did.findIndex(m => m.t === f.t && (f.k === 'chi' || f.k === 'pon' ? m.k === f.k : f.k === 'akong' ? m.k === 'akong' : m.k === 'kong' || m.k === 'akong' && !f.side)); if (i < 0) return false; did.splice(i, 1); }
+    return !did.some(m => m.k === 'add' && r.p.shown.some(s => s.k === 'pon' && s.t === m.t));
+  }
+  function happen(q, at) {
+    Page.all(() => { for (const [a, k, low, t] of q.do) {
+      if (a === 'draw') { const b = at(k); Page.drawn(k, b?.red); if (b) src.push(b); } else if (a === 'out') Page.out(k); else if (a === 'kong') Page.kong(k, low); else Page.call(k, low, t);
+    } });
+    const last = q.do.at(-1); drew = last[0] === 'draw' ? { ...(at(last[1]) || { t: last[1], p: 1 }) } : null; lastOut = null; stale = null; flash(q.text + rinNote()); reset();
+  }
+  const rinNote = () => Page.rin() === 1 ? `，要補一張牌${Page.setDora ? '。新的寶牌指示牌按「寶牌」掃' : ''}` : '';
   function drawn(q, seen) {
     if (seen && lastOut && lastOut.t === q.t && performance.now() - lastOut.at < 5000) { Page.undo(); lastOut = null; flash(`${nm(q.t)} 還在手上，剛才只是被擋住`); return reset(); }
     stale = q.t;
@@ -178,11 +234,14 @@ const Live = (() => {
   const leftSeg = () => `<div class="seg">${btn('left', '上家打的', 1).replace('<button', `<button aria-pressed="${Page.left()}"`)}${btn('left', '對家或下家').replace('<button', `<button aria-pressed="${!Page.left()}"`)}</div>`;
   const mineCard = () => { const n = Page.sample() ? 0 : Page.count(); return n && !fits(n) ? `<strong>${n < base() ? `還差 ${base() - n} 張` : `多了 ${n - base() - 1} 張`}</strong><p>重新對準整排牌，或點上面的牌修改。</p>` : '<strong>先看你的手牌</strong><p>整排牌放進畫面，認到就會自動繼續。</p>'; };
   function cutCard() {
-    const a = Page.advice(), wrong = drew ? btn('wrong', '進牌認錯了') : '';
+    const a = Page.advice(), wrong = drew ? btn('wrong', '進牌認錯了') + (drew.t < 34 && mayCall(drew.t) ? btn('notdrawn', '不是摸的，是吃碰') : '') : '', K = a.kongs || [], best = K[0]?.best ? K[0] : null;
     if (a.win) return `<div class="lhero"><div><strong>${a.title}</strong><p>${a.text}</p></div></div><div class="row">${btn('score', '去算' + Page.unit, '', 'main')}${wrong}</div>`;
-    return `<div class="lhero"><span class="t big">${pic(a.id)}</span><div><strong>打 ${nm(a.id)}</strong><p>${a.text}</p></div></div><div class="row">${btn('out', `已打出 ${nm(a.id)}`, a.id, 'main')}${wrong}</div>${a.alts.length ? `<div class="row"><span class="soft">我打了別張</span>${a.alts.map(q => btn('out', `${mini(q.id)}${q.pct}`, q.id)).join('')}</div>` : ''}`;
+    const kong = q => btn('kong', `已${q.word}${q === best ? '' : `　${q.pct}`}`, `${q.k},${q.t}`, q === best ? 'main' : ''), others = K.filter(q => q !== best);
+    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong><p>${best.info}</p></div></div><div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">不槓就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`;
+    return `<div class="lhero"><span class="t big">${pic(a.id)}</span><div><strong>${a.riichi?.go ? '立直，' : ''}打 ${nm(a.id)}</strong><p>${a.text}</p></div></div><div class="row">${a.riichi ? btn('riichi', `已立直，打 ${nm(a.id)}`, a.id, a.riichi.go ? 'main' : '') : ''}${btn('out', a.riichi ? `打 ${nm(a.id)}，不立直` : `已打出 ${nm(a.id)}`, a.id, a.riichi?.go ? '' : 'main')}${wrong}</div>${a.alts.length ? `<div class="row"><span class="soft">我打了別張</span>${a.alts.map(q => btn('out', `${mini(q.id)}${q.pct}`, q.id)).join('')}</div>` : ''}${others.length ? `<div class="row"><span class="soft">也可以槓，但勝率沒有比較高</span>${others.map(kong).join('')}</div>` : ''}`;
   }
-  const drawCard = () => `<strong>下一張進牌？</strong><p>${Page.waiting()}</p>`;
+  const mayCall = t => { const c = Page.hand().c, n = i => i >= 0 && i < 27 && (i / 9 | 0) === (t / 9 | 0) && c[i] > 0; return c[t] > 2 || t < 27 && (n(t - 2) && n(t - 1) || n(t - 1) && n(t + 1) || n(t + 1) && n(t + 2)); };
+  const drawCard = () => `<strong>${Page.rin() === 1 ? '補進哪一張？' : '下一張進牌？'}</strong><p>${Page.isRiichi?.() ? '立直中。' : ''}${Page.waiting()}</p>${Page.isRiichi?.() ? `<div class="row">${btn('declare', '其實沒有立直', '')}</div>` : Page.mayRiichi?.() ? `<div class="row">${btn('declare', '我剛才立直了', 1)}</div>` : ''}`;
   function claimCard() {
     const r = Page.claim(claim.t);
     return `<div class="lhero"><span class="t big">${pic(claim.red ? 42 + (claim.t - 4) / 9 : claim.t)}</span><div><strong>${r[0].word}</strong><p>${r[0].info}</p></div></div><div class="row">${r.map((q, i) => btn('claim', q.done, i, i ? '' : 'main')).join('')}${btn('reclaim', '認錯了')}</div>${leftSeg()}${r.slice(1).map(q => `<p class="soft"><b>${q.word}</b>　${q.info}</p>`).join('')}`;
@@ -196,6 +255,10 @@ const Live = (() => {
     strip: (v, b) => { pick = { kind: 'hand', f: { id: +v, t: +b.dataset.n } }; render(); },
     out: v => { const t = real(+v); pick = null; Page.out(t, +v > 41); const i = src.findIndex(q => q.t === t); if (i >= 0) src.splice(i, 1); stale = drew ? drew.t : t; drew = null; flash(`打出 ${nm(+v)}`); reset(); },
     del: () => { Page.del(pick.f.t, pick.f.id > 41); news = ''; reset(); },
+    riichi: v => { const t = real(+v); Page.riichi(t, +v > 41); const i = src.findIndex(q => q.t === t); if (i >= 0) src.splice(i, 1); stale = drew ? drew.t : t; drew = null; flash(`立直，打 ${nm(+v)}`); reset(); },
+    declare: v => { Page.declare(!!v); flash(v ? '已記下立直' : '已取消立直'); reset(); },
+    kong: v => { const [k, t] = v.split(','); Page.kong(k, +t); drew = null; stale = null; flash(`${k === 'add' ? '加槓' : '暗槓'} ${nm(+t)}${rinNote()}`); reset(); },
+    notdrawn: () => { const q = drew; for (let i = 0; i < 6 && auto() === 'cut'; i++) Page.undo(); drew = null; stale = q.t; news = ''; reset(); claim = q; render(); },
     wrong: () => { const q = drew; pick = { kind: 'hand', f: { id: q.red ? 42 + (q.t - 4) / 9 : q.t, t: q.t } }; render(); },
     tile: v => {
       const id = +v, t = real(id), k = pick.kind; news = '';
@@ -206,7 +269,7 @@ const Live = (() => {
       drawn({ t, red: id > 41, p: 1, f: null });
     },
     left: v => { Page.setLeft(!!v); render(); }, reclaim: () => { claim = null; pick = { kind: 'other' }; render(); },
-    claim: v => { const q = Page.claim(claim.t)[+v], t = claim.t; claim = null; if (q.k === 'win') { Page.win(t); return stop(); } if (q.k === 'pass') { Page.skip(t); news = `${nm(t)} 記到牌河`; } else { Page.call(q.k, q.low, t); news = q.word; } drew = null; reset(null); },
+    claim: v => { const q = Page.claim(claim.t)[+v], t = claim.t, red = claim.red; claim = null; if (q.k === 'win') { Page.win(t); return stop(); } if (q.k === 'pass') { Page.skip(t); news = `${nm(t)} 記到牌河`; } else { Page.call(q.k, q.low, t, red); news = q.word + rinNote(); } drew = null; reset(null); },
     take: () => { flash(Page.setTable(shown)); reset(); }, score: () => { Page.score(); stop(); },
     part: () => offer?.run(), called: v => offer?.run(+v), top: v => offer?.run(v),
   };

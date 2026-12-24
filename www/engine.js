@@ -130,11 +130,14 @@ const Engine = (() => {
   function farWin(n, count, U, T) { return n <= 1 ? readyWin(count * RON, U, T) : step(Math.min(.9, count / U), T, r => farWin(n - 1, TYPICAL[Math.min(7, n - 1)], U, r)); }
   const turns = (rem, opt) => { const U = Math.max(1, rem.reduce((a, b) => a + b, 0)); return [U, Math.max(1, Math.min(18, Math.round((U - (opt.out || 64)) / 4)))]; };
   // 打完牌的手牌（16 或 13 張）：進張與估計胡牌率
+  // 聽牌時的胡牌率。x：每張待牌乘上每巡看得到的機會後加總
+  const chance = (x, rem, opt = {}) => readyWin(x, ...turns(rem, opt));
+  // extra：如果現在馬上能多摸一張（槓後補牌），靠這張前進而胡牌的機率
   function assess(c, rem, sets, opt = {}, deep = true) {
     const r = accepts(c, rem, sets, opt), [U, T] = turns(rem, opt), reach = (w, l) => w * (opt.ron ? opt.ron(c, l) : RON);
-    if (r.need === 1) r.win = readyWin(reach(r.count, r.list), U, T);
+    if (r.need === 1) { r.win = readyWin(reach(r.count, r.list), U, T); r.extra = r.count / U; }
     else if (r.need === 2) {
-      r.win = 0; let sum = 0; const memoX = new Map();
+      r.win = r.extra = 0; let sum = 0; const memoX = new Map();
       for (const a of r.list) {
         c[a.t]++; rem[a.t]--;
         let x = 0, w = 0;
@@ -145,19 +148,19 @@ const Engine = (() => {
         }
         c[a.t]--; rem[a.t]++;
         if (!memoX.has(x)) memoX.set(x, seriesFor(r.count / U, T, v => readyWin(x, U, v)));
-        r.win += a.n / U * memoX.get(x); sum += a.n * w;
+        r.win += a.n / U * memoX.get(x); r.extra += a.n / U * readyWin(x, U, T); sum += a.n * w;
       }
       r.wait = r.count ? sum / r.count : 0;
     } else {
-      r.win = farWin(r.need, r.count, U, T);
+      r.win = farWin(r.need, r.count, U, T); r.extra = r.need > 14 ? 0 : r.count / U * farWin(r.need - 1, TYPICAL[Math.min(7, r.need - 1)], U, T);
       if (r.need === 3 && deep) {                  // 兩進聽：再往下看一層
-        r.win = 0;
+        r.win = r.extra = 0;
         for (const a of r.list) {
           c[a.t]++; rem[a.t]--;
           let best = 0;
           for (let d = 0; d < 34; d++) if (c[d]) { c[d]--; if (need(c, limits(c, rem), sets, opt) === 2) best = Math.max(best, accepts(c, rem, sets, opt).count); c[d]++; }
           c[a.t]--; rem[a.t]++;
-          r.win += a.n / U * seriesFor(r.count / U, T, v => farWin(2, best, U, v));
+          r.win += a.n / U * seriesFor(r.count / U, T, v => farWin(2, best, U, v)); r.extra += a.n / U * farWin(2, best, U, T);
         }
       }
     }
@@ -188,6 +191,22 @@ const Engine = (() => {
     }
     return out;
   }
+  // 槓完：先補一張，再打一張
+  function afterKong(d, ms, seen, opt) {
+    const o = opt.make ? { ...opt, fn: opt.make(ms) } : opt, rem = remain(d, ms, seen), r = assess(d, rem, SETS - ms.length, o), [U] = turns(rem, o);
+    r.win = Math.min(.99, r.extra + (1 - r.count / U) * r.win); return r;
+  }
+  // 自己的回合能不能槓：手上有四張（暗槓），或碰過又拿到第四張（加槓）
+  function kongs(c0, melds, seen, opt = {}) {
+    const out = [];
+    for (let t = 0; t < 34; t++) if (c0[t]) {
+      const d = c0.slice(), i = melds.findIndex(m => m.k === 'pon' && m.t === t); let ms;
+      if (c0[t] === 4 && melds.length < (opt.total || SETS)) { d[t] = 0; ms = [...melds, { k: 'akong', t }]; }
+      else if (i >= 0) { d[t]--; ms = melds.map((m, j) => j === i ? { ...m, k: 'kong' } : m); }
+      if (ms) out.push({ k: i >= 0 ? 'add' : 'akong', t, ...afterKong(d, ms, seen, opt) });
+    }
+    return out.sort((a, b) => b.win - a.win);
+  }
   // 別人打出 t：胡、碰、槓、吃、過
   function claims(c0, melds, seen, t, left, opt, value) {
     const c = c0.slice(), sets = SETS - melds.length, rem = remain(c, melds, seen);
@@ -200,7 +219,7 @@ const Engine = (() => {
       const d = c.slice();
       for (const u of use) if (--d[u] < 0) return;
       const ms = [...melds, { k, t: low }], o = opt.make ? { ...opt, fn: opt.make(ms), ban: k === 'chi' ? [t, low === t ? t + 3 : low + 2 === t ? t - 3 : t].filter(x => x >= 0 && (x / 9 | 0) === (t / 9 | 0)) : [t] } : opt;
-      if (k === 'kong') out.push({ k, low, ...assess(d, remain(d, ms, seen), sets - 1, o) });
+      if (k === 'kong') out.push({ k, low, ...afterKong(d, ms, seen, opt) });
       else { const b = discards(d, ms, seen, o, value && value(ms))[0]; if (b) out.push({ k, low, ...b, cut: b.t }); }
     };
     if (melds.length < (opt.total || SETS)) {
@@ -361,5 +380,5 @@ const Engine = (() => {
     if (x.dealer === 'me') return [{ ...row('三家各付', true), times: 3 }];
     return [{ ...row('莊家', true), times: 1 }, { ...row('兩位閒家各付', false), times: 2 }];
   }
-  return { assess, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, routes, score, payments, total, meldTiles, decompose };
+  return { assess, chance, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, kongs, routes, score, payments, total, meldTiles, decompose };
 })();

@@ -109,8 +109,13 @@ $('file').onchange = async e => {
 const fits = n => n === Page.base || n === Page.base + 1;
 // 自己的牌：先看同一排夠不夠，不夠才把另外幾排（吃碰）算進來
 function ownTiles(b, c) {
-  const all = Recog.mine(b, c.width, c.height), line = all.filter(q => q.line !== false), r = fits(Page.parse(line).n) ? line : all;
-  r.edge = all.edge; return Object.assign(Recog.assign(r, Page.caps()), { edge: all.edge });
+  const H = Page.sample() ? [] : Page.hand().c.flatMap((n, t) => Array(n).fill(t));
+  const held = l => { if (!H.length || H.length > 5) return false; const h = H.slice(); let n = 0; for (const q of l) { const i = h.indexOf(q.t); if (i >= 0) { h.splice(i, 1); n++; } } return n >= Math.max(1, H.length - 3) && l.length - n <= 1 + (l.length > 5 ? 9 * (n === H.length) : 0); };
+  let all = Recog.mine(b, c.width, c.height, cutMelds, held); const edge = all.edge, line = all.filter(q => q.line !== false);
+  // 比手牌小的另一排，整排都是吃碰才算
+  for (const l of Recog.groups(all.filter(q => q.small))) if (!cutMelds(l)) all = all.filter(q => !l.includes(q));
+  const r = fits(Page.parse(line).n) ? line : all;
+  return Object.assign(Recog.assign(r, Page.caps()), { edge });
 }
 
 // 把照片和辨識結果畫在一起，方便核對
@@ -136,19 +141,56 @@ function asMeld(l) {
   return t.length === 3 && a < 27 && a % 9 <= 6 && t[1] === a + 1 && t[2] === a + 2 ? { k: 'chi', t: a } : null;
 }
 
-// 把辨識結果分成手牌與吃碰槓。sets：面子數（台麻 5、日麻 4）
-function splitHand(boxes, sets) {
-  const over = new Set(), used = zero(), melds = [], hand = [], G = Recog.groups(boxes);
-  // 手牌張數除以 3 一定有餘數，用它分辨哪一堆是手牌
-  const main = G.find(l => l.length % 3 && !asMeld(l)) || G.find(l => l.length % 3) || G[0], rest = [];
+// 一整堆剛好都是吃碰槓時，拆成一組一組；不行就回傳 null
+function cutMelds(l) {
+  if (!l.length) return [];
+  for (const n of [3, 4]) if (l.length >= n) { const m = asMeld(l.slice(0, n)), r = m && cutMelds(l.slice(n)); if (r) return [{ ...m, b: l.slice(0, n) }, ...r]; }
+  return null;
+}
+// 把辨識結果分成手牌與吃碰槓。sets：面子數（台麻 5、日麻 4）；old：已記錄的吃碰，畫面裡看不全時用它補
+// shown：畫面裡看到的組、fresh：其中還沒記錄的、up：碰變成槓的
+function splitHand(boxes, sets, old = []) {
+  const G = Recog.groups(boxes), like = b => boxes.filter(q => Math.abs(Math.cos(q.a - b.a)) > .7).length, ref = boxes.reduce((a, b) => !a || like(b) > like(a) ? b : a, null);
+  const lie = b => Math.abs(Math.cos(b.a - ref.a)) < .6;                     // 橫放：日麻表示從別人那裡拿的
+  const at = b => b.x * -Math.sin(ref.a) + b.y * Math.cos(ref.a), dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  const melds = [], loose = [], left = old.slice();
   for (const l of G) {
-    const parts = []; if (l !== main && l.length % 3 === 0) for (let i = 0; i < l.length; i += 3) parts.push(l.slice(i, i + 3)); else parts.push(l);
-    const ms = l === main ? [null] : parts.map(asMeld);
-    if (!ms.every(Boolean) || melds.length + ms.length > sets) { rest.push(...l); continue; }
-    ms.forEach((m, i) => { const ts = Engine.meldTiles(m); if (ts.some(q => used[q] + ts.filter(z => z === q).length > 4)) { over.add(m.t); return; } ts.forEach(q => used[q]++); if (parts[i].some(b => b.red)) m.red = true; melds.push(m); });
+    // 疊在橫牌上的第四張，排到它旁邊
+    for (const b of l.slice()) if (lie(b)) { const u = l.find(q => q !== b && lie(q) && q.t === b.t && dist(q, b) < 1.4 * b.w && Math.abs(at(q) - at(b)) < .5 * b.w); if (u && l.indexOf(b) < l.indexOf(u)) { l.splice(l.indexOf(b), 1); l.splice(l.indexOf(u) + 1, 0, b); } }
   }
-  for (const b of rest) { if (used[b.t] >= 4) over.add(b.t); else { used[b.t]++; hand.push(b); } }
-  return { hand, melds, over: [...over], groups: G };
+  const hid = l => l.length < 3 && l.every(b => b.t === l[0].t) && old.some(o => o.k === 'akong' && o.t === l[0].t);      // 已記錄的暗槓露出的一兩張
+  const main = G.find(l => l.length % 3 && !cutMelds(l) && !hid(l)) || G.find(l => l.length % 3 && !asMeld(l)) || G.find(l => !cutMelds(l)) || G[0];
+  // 吃碰緊貼著手牌：從兩端拆下「有橫牌的」或「已經記錄過的」
+  const peel = (l, ok) => { for (const n of [4, 3]) if (l.length >= n) for (const w of [l.slice(-n), l.slice(0, n)]) { const m = asMeld(w); if (m && ok(m, w)) return { ...m, b: w }; } return null; };
+  for (let l of G) {
+    const all = l !== main && cutMelds(l);
+    if (all) { melds.push(...all); continue; }
+    for (let m; m = peel(l, (m, w) => w.some(lie) || left.some(o => o.t === m.t && (o.k === 'chi') === (m.k === 'chi') && w.length === Engine.meldTiles(o).length));) { l = l.filter(b => !m.b.includes(b)); melds.push(m); const i = left.findIndex(o => o.t === m.t && (o.k === 'chi') === (m.k === 'chi')); if (i >= 0) left.splice(i, 1); }
+    loose.push(...l);
+  }
+  // 和記錄對照
+  const miss = old.slice(), fresh = [], up = [];
+  let shown = melds.slice(0, sets); for (const m of melds.slice(sets)) loose.push(...m.b);
+  for (const m of shown) {
+    if (m.b.some(lie)) m.side = true; if (m.b.some(b => b.red)) m.red = true;
+    const i = miss.findIndex(o => o.t === m.t && (o.k === 'chi') === (m.k === 'chi')); if (i < 0) { fresh.push(m); continue; }
+    const [o] = miss.splice(i, 1); if (o.k === 'pon' && m.k === 'kong') up.push(m.t); else m.k = o.k;
+  }
+  // 蓋著的暗槓：只看得到中間一兩張，或自己單獨放在旁邊
+  const row = loose.concat(shown.flatMap(m => m.b)), gap = (l, s) => Math.min(9, ...row.filter(b => !l.includes(b) && Math.sign(at(b) - at(l[0])) === s).map(b => Math.min(...l.map(q => (Math.abs(at(b) - at(q)) - (b.w + q.w) / 2) / q.w))));
+  const drop = l => l.forEach(b => loose.splice(loose.indexOf(b), 1)), free = l => l !== main && l.every(b => loose.includes(b)) && l.every(b => b.t === l[0].t);
+  for (const o of miss.filter(o => o.k === 'akong')) { const l = G.find(l => free(l) && l[0].t === o.t); if (l) drop(l); }
+  const total = () => loose.length + (shown.length + miss.length) * 3, pairs = G.filter(l => l.length === 2 && free(l) && loose.filter(b => b.t === l[0].t).length === 2);
+  for (const l of pairs) {
+    if (shown.length + miss.length >= sets) break;
+    const n = total(), a = gap(l, -1), b = gap(l, 1), blank = Math.min(a, b) > .8 && Math.min(a, b) < 2.2;
+    if (n === Page.base - 1 ? sets === 4 || blank : n === Page.base && blank) { drop(l); const m = { k: 'akong', t: l[0].t, b: l, red: l.some(b => b.red) }; shown.push(m); fresh.push(m); }
+  }
+  // 沒看到的吃碰：張數對得上才沿用
+  let n = loose.length + shown.length * 3; const keep = miss.length && !fits(n) && fits(n + miss.length * 3) ? miss : [];
+  const over = new Set(), used = zero(), hand = [], sure = [...shown.map(({ b, ...m }) => m), ...keep].filter(m => { const ts = Engine.meldTiles(m); if (ts.some(q => used[q] + ts.filter(z => z === q).length > 4)) { over.add(m.t); return false; } ts.forEach(q => used[q]++); return true; });
+  for (const b of loose) { if (used[b.t] >= 4) over.add(b.t); else { used[b.t]++; hand.push(b); } }
+  return { hand, melds: sure, over: [...over], groups: G, shown, fresh, up };
 }
 
 /* ---------- 離線 ---------- */

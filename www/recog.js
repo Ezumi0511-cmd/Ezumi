@@ -122,7 +122,9 @@ const Recog = (() => {
     return b.length ? classify(src, b) : [];
   }
   // 只留自己的牌：同一排、大小相近。頭像、別人的牌、露出一半的牌都不算
-  function mine(boxes, W, H) {
+  // called：這一堆是不是整堆都是吃碰
+  // held：這一排看起來是不是記錄中的手牌（手牌只剩幾張時才用得到）
+  function mine(boxes, W, H, called = () => false, held = () => false) {
     if (boxes.length < 3) return boxes.filter(b => !cut(b, W, H));
     // 依「和誰並排」分排：沿牌的左右方向，中心高度差不到半張
     const side = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, up = Math.abs(dx * Math.cos(p.a) + dy * Math.sin(p.a)), z = q.w / p.w * (q.l / p.l); return z > .5 && z < 2 && up < .5 * Math.min(p.l, q.l) && Math.hypot(dx, dy) < 2.6 * Math.max(p.w, q.w); };
@@ -130,15 +132,25 @@ const Recog = (() => {
     boxes.forEach((p, i) => boxes.forEach((q, j) => { if (j > i && side(p, q) && side(q, p)) g[f(i)] = f(j); }));
     const rows = new Map(); boxes.forEach((b, i) => { const k = f(i); rows.has(k) || rows.set(k, []); rows.get(k).push(b); });
     // 照片裡最像手牌的一排：張數多、牌大
-    const L = [...rows.values()], area = l => mid(l.map(b => b.w * b.l)), main = L.reduce((a, l) => l.length * Math.sqrt(area(l)) > a.length * Math.sqrt(area(a)) ? l : a);
-    if (main.length < 3) return boxes.filter(b => !cut(b, W, H));
-    const A = area(main), v = main.map(b => b.a), up = v[v.length >> 1], ux = Math.cos(up), uy = Math.sin(up), xs = main.map(b => b.x * -uy + b.y * ux), n = main.length, my = main.reduce((a, b) => a + b.x * ux + b.y * uy, 0) / n, mx = xs.reduce((a, b) => a + b, 0) / n;
-    const vx = xs.reduce((a, x) => a + (x - mx) ** 2, 0) || 1, k = main.reduce((a, b, i) => a + (xs[i] - mx) * (b.x * ux + b.y * uy - my), 0) / vx, ml = mid(main.map(b => b.l));
+    const L = [...rows.values()], area = l => mid(l.map(b => b.w * b.l)), big = l => l.reduce((a, l) => !a || l.length * Math.sqrt(area(l)) > a.length * Math.sqrt(area(a)) ? l : a, null);
+    let main = big(L); const out = l => l.length > 2 && groups(l).every(called);
+    // 吃碰多了以後，那一排會比手牌長：改找旁邊牌一樣大或更大的那排
+    const top = Math.max(...L.map(area)), stand = b => boxes.filter(q => Math.abs(Math.cos(q.a - b.a)) > .7).length * 2 >= boxes.length;
+    const mineToo = L.filter(l => area(l) > .7 * top && l.every(stand) && held(l));      // 牌河的牌比較小、鳴牌有橫放的，都不是手牌
+    const alt = mineToo.length && !mineToo.includes(main) && big(mineToo) || out(main) && big(L.filter(l => l !== main && !out(l) && area(l) > .9 * area(main) && Math.abs(mid(l.map(b => b.y)) - mid(main.map(b => b.y))) < 4 * mid(main.map(b => b.l))));
+    if (alt) main = alt; else if (main.length < 3) return boxes.filter(b => !cut(b, W, H));
+    const A = area(main), v = main.map(b => b.a), up = v[v.length >> 1], ux = Math.cos(up), uy = Math.sin(up), ml = mid(main.map(b => b.l)), hi = b => b.x * ux + b.y * uy;
+    // 手牌只剩幾張時，連同旁邊的吃碰一起推算整排的斜度
+    const fit = main.length > 4 ? main : L.filter(l => l === main || area(l) / A > .55 && area(l) / A < 1.8 && l.every(b => Math.abs(hi(b) - hi(main[0])) < .7 * ml)).flat();
+    const xs = fit.map(b => b.x * -uy + b.y * ux), n = fit.length, my = fit.reduce((a, b) => a + hi(b), 0) / n, mx = xs.reduce((a, b) => a + b, 0) / n;
+    const vx = xs.reduce((a, x) => a + (x - mx) ** 2, 0) || 1, k = fit.reduce((a, b, i) => a + (xs[i] - mx) * (hi(b) - my), 0) / vx;
     let edge = false;
     const keep = L.flatMap(l => {
-      const z = area(l) / A, line = l === main || z > .55 && z < 1.8 && l.every(b => Math.abs(b.x * ux + b.y * uy - my - k * (b.x * -uy + b.y * ux - mx)) < .55 * ml);
-      if (!line && !(l.length >= 3 && z > .78 && z < 1.35)) return [];      // 另外一整排要和手牌差不多大
-      return l.filter(b => { b.line = line; if (!cut(b, W, H)) return true; if (line) edge = true; return false; });
+      const z = area(l) / A, off = b => Math.abs(b.x * ux + b.y * uy - my - k * (b.x * -uy + b.y * ux - mx)) < .55 * ml;
+      // 日麻加槓：第四張橫著疊在橫放的那張旁邊，比手牌那排高
+      const lie = l.every(b => Math.abs(Math.cos(b.a - up)) < .6), line = l === main || z > .55 && z < 1.8 && (l.every(off) || l.length === 2 && lie && l[0].t === l[1].t && l.some(off));
+      if (!line && !(l.length >= 3 && z > .4 && z < 1.35)) return [];       // 另外一整排：差不多大才可能是手牌，較小的只可能是吃碰
+      return l.filter(b => { b.line = line; b.small = !line && z <= .78; if (!cut(b, W, H)) return true; if (line) edge = true; return false; });
     });
     keep.edge = edge; return keep;                                         // edge：手牌這排有牌被畫面切到
   }
@@ -177,8 +189,8 @@ const Recog = (() => {
     const g = b.map((_, i) => i), f = i => g[i] === i ? i : g[i] = f(g[i]);
     b.forEach((p, i) => b.forEach((q, j) => {
       if (j <= i) return;
-      const dx = q.x - p.x, dy = q.y - p.y, r = Math.hypot(dx, dy), al = Math.abs((dx * Math.cos(p.a) + dy * Math.sin(p.a)) / r);
-      if (r < 1.32 * ((p.w + q.w) / 2 * (1 - al) + (p.l + q.l) / 2 * al)) g[f(i)] = f(j);
+      const dx = q.x - p.x, dy = q.y - p.y, r = Math.hypot(dx, dy), al = z => Math.abs((dx * Math.cos(z.a) + dy * Math.sin(z.a)) / r), ext = z => (z.w * (1 - al(z)) + z.l * al(z)) / 2;
+      if (r < ext(p) + ext(q) + .32 * Math.min(ext(p), ext(q)) * 2) g[f(i)] = f(j);
     }));
     const m = new Map(); b.forEach((p, i) => { const k = f(i); m.has(k) || m.set(k, []); m.get(k).push(p); });
     return [...m.values()].map(l => l.sort((p, q) => { const h = Math.min(p.l, q.l); return Math.abs(p.y - q.y) > h * .6 ? p.y - q.y : p.x - q.x; })).sort((p, q) => q.length - p.length);

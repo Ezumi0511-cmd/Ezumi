@@ -75,15 +75,15 @@
 const E = Engine;
 
 /* ---------- 狀態 ---------- */
-const fresh = () => ({ c: zero(), melds: [], fl: Array(8).fill(false), seen: zero(), last: null, win: null, unsure: [], skip: {}, sample: false });
+const fresh = () => ({ c: zero(), melds: [], fl: Array(8).fill(false), seen: zero(), last: null, win: null, unsure: [], skip: {}, ban: null, rin: 0, sample: false });   // ban：剛吃碰完（不能馬上槓）；rin：1 等補牌、2 補牌摸進了
 const ctx0 = { self: false, round: 0, seat: 0, dealer: 'none', streak: 0, last: false, kongDraw: false, robKong: false, special: '', seeAll: false, ligu: false, tai: {} };
 let S = { g: fresh(), x: { ...ctx0 }, base: 100, unit: 20, tab: 'play', mode: 'hand', scope: 'mine', left: true, claim: null, open: matchMedia('(min-width:940px)').matches };
 S.g.c = code('234m 56m 345p 77p 234s 67s 9s'); S.g.c[27]++; S.g.last = 27; S.g.sample = true;
-let undo = [], sel = null, msel = null, all = false;
+let batch = false, undo = [], sel = null, msel = null, all = false;
 const KEY = 'mahjong-helper-1';
 try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && o.g && o.g.c.length === 34) S = { ...S, ...o, x: { ...ctx0, ...o.x }, g: { ...fresh(), ...o.g } }; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
-const change = f => { say(""); undo.push(JSON.stringify(S.g)); if (undo.length > 60) undo.shift(); f(S.g); S.g.sample = false; sel = msel = null; draw(); };
+const change = f => { say(""); if (!batch) { undo.push(JSON.stringify(S.g)); if (undo.length > 60) undo.shift(); } f(S.g); S.g.sample = false; sel = msel = null; draw(); };
 const count = () => E.total(S.g.c, S.g.melds);
 const usedOf = t => 4 - S.g.c[t] - S.g.seen[t] - S.g.melds.reduce((a, m) => a + E.meldTiles(m).filter(x => x === t).length, 0);
 const payoff = melds => (c, t) => {
@@ -94,7 +94,7 @@ const payoff = melds => (c, t) => {
 };
 
 /* ---------- 手牌 ---------- */
-const MODES = { hand: ['手牌', '點一張就是摸進一張'], chi: ['吃', '點順子裡最小的那張'], pon: ['碰', '點碰的牌'], kong: ['明槓', '點槓的牌'], akong: ['暗槓', '點槓的牌'], seen: ['牌河', '別人打出或吃碰亮出來的牌，用來算剩幾張'] };
+const MODES = { hand: ['手牌', '點一張就是摸進一張'], chi: ['吃', '點順子裡最小的那張'], pon: ['碰', '點碰的牌'], kong: ['明槓', '點槓的牌'], akong: ['暗槓', '點槓的牌'], add: ['加槓', '點碰過的牌'], seen: ['牌河', '別人打出或吃碰亮出來的牌，用來算剩幾張'] };
 function drawHand() {
   const g = S.g, n = count(), tiles = [];
   g.c.forEach((k, t) => { for (let i = 0; i < k; i++) tiles.push(t); });
@@ -127,6 +127,7 @@ function drawPal() {
   const seen = S.g.seen.reduce((a, b) => a + b, 0);
   $('river').innerHTML = `<h2>桌面已看到 ${seen} 張</h2>` + (seen ? `<div class="row" style="margin-top:10px">${S.g.seen.map((n, t) => n ? `<button data-un="${t}" style="padding:4px 10px" aria-label="牌河移除一張${nm(t)}">${mini(t)} ×${n}</button>` : '').join('')}</div><p class="soft" style="margin-top:8px">點一下可減少一張</p>` : '<p class="soft">拍桌面牌河後，剩餘張數會更準。</p>');
 }
+const took = (g, t) => { g.c[t]++; g.last = t; g.win = null; g.skip = {}; g.ban = null; g.rin = g.rin === 1 ? 2 : 0; };
 function add(t) {
   const g = S.g;
   if (t >= 34) { if (swap === null) change(g => { g.fl[t - 34] = !g.fl[t - 34]; }); return; }
@@ -136,18 +137,22 @@ function add(t) {
     swap = null;
     return change(g => { g.c[o]--; g.c[t]++; const i = g.unsure.indexOf(o); if (i >= 0) g.unsure.splice(i, 1); if (g.last === o) g.last = t; if (g.win === o) g.win = t; });
   }
+  if (S.mode === 'add') return S.g.c[t] && S.g.melds.some(m => m.k === 'pon' && m.t === t) ? doKong('add', t) : say(`加槓要先碰過${nm(t)}，手上再有一張`, true);
   const need = S.mode === 'chi' ? [t, t + 1, t + 2] : Array({ pon: 3, kong: 4, akong: 4 }[S.mode] || 1).fill(t);
   if (S.mode === 'chi' && (t > 26 || t % 9 > 6)) return say('吃牌請點順子裡最小的那張（一到七）', true);
   if (need.some(x => usedOf(x) < need.filter(y => y === x).length)) return say(`${nm(t)} 剩下的張數不夠`, true);
   if (S.mode === 'seen') return change(g => { g.seen[t]++; });
   const room = S.mode === 'hand' ? 1 : 3;
   if (count() + room > 17) return say('已經 17 張了，先打出或刪除一張', true);
-  change(g => { if (S.mode === 'hand') { g.c[t]++; g.last = t; g.win = null; g.skip = {}; } else g.melds.push({ k: S.mode, t }); });
+  change(g => { if (S.mode === 'hand') took(g, t); else { g.melds.push({ k: S.mode, t }); g.rin = S.mode === 'pon' || S.mode === 'chi' ? 0 : 1; } });
 }
 
 /* ---------- 出牌建議 ---------- */
 const readyText = n => n === 1 ? '聽牌' : n === 2 ? '一進聽' : `${'零一二三四五六七八九十'[n - 1] || n - 1}進聽`;
 const pct = r => `${Math.max(1, Math.round(r.win * 100))}%`;
+const brief = r => r.need === 1 ? `聽牌，等 ${r.list.map(a => nm(a.t)).join('、')}，還有 ${r.count} 張` : `${readyText(r.need)}，${r.count} 張可進`;
+// 輪到自己時可以暗槓或加槓的牌。b：最好的打法，槓了胡牌率更高才建議
+const kongList = b => S.g.ban || count() !== 17 ? [] : E.kongs(S.g.c, S.g.melds, S.g.seen, { ligu: S.x.ligu }).map(o => ({ k: o.k, t: o.t, word: `${MODES[o.k][0]} ${nm(o.t)}`, info: `補一張牌再打。${brief(o)}。胡牌率約 ${pct(o)}`, pct: pct(o), best: o.win > b.win && o.need <= b.need }));
 const accList = r => r.list.map(a => `<span class="pair">${mini(a.t)}${a.n} 張${a.tai !== undefined ? `・${a.tai} 台` : ''}</span>`).join('');
 function play() {
   const g = S.g, n = count(), sets = 5 - g.melds.length, opt = { ligu: S.x.ligu };
@@ -157,7 +162,8 @@ function play() {
     if (E.need(g.c, zero().map(() => 4), sets, opt) === 0) return `<div class="hero"><div><strong>胡了！</strong><p>這副牌已經完成。</p><button class="main" data-tab="score" style="margin-top:10px">去算台</button></div></div>`;
     const D = E.discards(g.c, g.melds, g.seen, opt, payoff(g.melds)), b = D[0], max = Math.max(.001, ...D.map(d => d.win));
     const why = b.need === 1 ? `打出後聽牌，等 ${b.list.map(a => nm(a.t)).join('、')}，還有 ${b.count} 張` : `打出後${readyText(b.need)}，有 ${b.count} 張牌能再進一步${b.wait ? `，進張後平均聽 ${b.wait.toFixed(1)} 張` : ''}`;
-    h = `<div class="hero"><span class="t big">${pic(b.t)}</span><div><strong>打 ${nm(b.t)}</strong><p>${why}。估計胡牌率約 ${pct(b)}</p></div></div>`;
+    const K = kongList(b), kong = q => `<div class="hero"><span class="t big">${pic(q.t)}</span><div><strong>${q.word}</strong><p>${q.info}</p><button class="main" data-kong="${q.k}" data-t="${q.t}" style="margin-top:8px">已${q.word}</button></div></div>`, small = q => `<div class="opt" style="grid-template-columns:minmax(0,1fr) auto"><span><b>${q.word}</b>　${q.info}</span><button data-kong="${q.k}" data-t="${q.t}">已槓</button></div>`;
+    h = (K[0]?.best ? kong(K[0]) + '<h2>不槓的話</h2>' : '') + `<div class="hero"><span class="t big">${pic(b.t)}</span><div><strong>打 ${nm(b.t)}</strong><p>${why}。估計胡牌率約 ${pct(b)}</p></div></div>` + K.slice(K[0]?.best ? 1 : 0).map(small).join('');
     const show = all ? D : D.filter(d => d.need === b.need).slice(0, 5);
     h += `<div>${show.map(d => `<div class="opt">${mini(d.t)}<div class="bar"><i style="width:${d.need === b.need ? d.win / max * 100 : 0}%"></i></div><span class="num">${d.need === b.need ? `${d.count} 張・約 ${pct(d)}` : readyText(d.need)}</span><div class="list">${accList(d)}</div></div>`).join('')}</div>`;
     if (D.length > show.length || all) h += `<button data-all="1" style="margin-top:10px">${all ? '只看最好的' : `看全部 ${D.length} 種打法`}</button>`;
@@ -173,9 +179,9 @@ function play() {
       const { options, pick } = E.claims(g.c, g.melds, g.seen, S.claim, S.left, opt, payoff);
       const word = o => ({ win: '胡', pon: '碰', kong: '槓', pass: '不要叫' }[o.k] || `吃 ${[0, 1, 2].map(i => nm(o.low + i)).join('')}`);
       const info = o => o.k === 'win' ? `胡牌，約 ${payoff(g.melds)(g.c, S.claim).tai} 台` : `${o.need === 1 ? `聽牌，等 ${o.list.map(a => nm(a.t)).join('、')}，還有 ${o.count} 張` : `${readyText(o.need)}，${o.count} 張可進`}${o.cut !== undefined ? `，接著打 ${nm(o.cut)}` : ''}。胡牌率約 ${pct(o)}`;
-      const closed = g.melds.every(m => m.k === 'akong');
-      h += `<div class="hero"><span class="t big">${pic(S.claim)}</span><div><strong>${word(pick)}</strong><p>${info(pick)}${closed && !['win', 'pass'].includes(pick.k) ? '，會失去門清。' : ''}</p></div></div>`
-        + options.filter(o => o !== pick).map(o => `<div class="opt" style="grid-template-columns:minmax(0,1fr)"><span><b>${word(o)}</b>　${info(o)}</span></div>`).join('')
+      const closed = g.melds.every(m => m.k === 'akong'), go = o => ['win', 'pass'].includes(o.k) ? '' : `<button data-call="${o.k}" data-low="${o.low}" style="margin-top:8px">就這樣${word(o)[0]}</button>`;
+      h += `<div class="hero"><span class="t big">${pic(S.claim)}</span><div><strong>${word(pick)}</strong><p>${info(pick)}${closed && !['win', 'pass'].includes(pick.k) ? '，會失去門清。' : ''}</p>${go(pick)}</div></div>`
+        + options.filter(o => o !== pick).map(o => `<div class="opt" style="grid-template-columns:minmax(0,1fr)"><span><b>${word(o)}</b>　${info(o)}</span>${go(o)}</div>`).join('')
         + `<button data-seen="${S.claim}" style="margin-top:10px">沒有叫牌，記到牌河</button>`;
     }
   }
@@ -239,6 +245,8 @@ function draw() {
 }
 
 /* ---------- 操作 ---------- */
+const doKong = (k, t) => change(g => { if (k === 'add') { g.c[t]--; g.melds = g.melds.map(m => m.k === 'pon' && m.t === t ? { k: 'kong', t } : m); } else { g.c[t] -= 4; g.melds = [...g.melds, { k: 'akong', t }]; } g.unsure = g.unsure.filter(x => x !== t); g.last = g.win = null; g.ban = null; g.rin = 1; });
+function callTile(k, low, t) { const m = { k, t: low }, use = E.meldTiles(m); use.splice(use.indexOf(t), 1); S.claim = null; change(g => { use.forEach(u => g.c[u]--); g.melds = [...g.melds, m]; g.last = null; g.win = null; g.ban = k === 'kong' ? null : []; g.rin = +(k === 'kong'); }); }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
@@ -248,7 +256,7 @@ document.addEventListener('click', e => {
     if (d.do === 'swap') { swap = t; S.open = true; draw(); $('manual').scrollIntoView({ block: 'nearest' }); return; }
     if (d.do === 'win') { S.g.win = t; S.g.skip = {}; S.tab = 'score'; sel = null; return draw(); }
     S.claim = null;
-    return change(g => { g.c[t]--; const i = g.unsure.indexOf(t); if (i >= 0) g.unsure.splice(i, 1); if (d.do === 'out') g.seen[t]++; g.last = null; g.win = null; });
+    return change(g => { g.c[t]--; const i = g.unsure.indexOf(t); if (i >= 0) g.unsure.splice(i, 1); if (d.do === 'out') { g.seen[t]++; g.ban = null; g.rin = 0; } g.last = null; g.win = null; });
   }
   if (d.meld !== undefined) { msel = msel === +d.meld ? null : +d.meld; sel = null; return draw(); }
   if (d.back !== undefined) return change(g => { E.meldTiles(g.melds.splice(+d.back, 1)[0]).forEach(t => g.c[t]++); });
@@ -257,7 +265,9 @@ document.addEventListener('click', e => {
   if (d.mode) { S.mode = d.mode; swap = null; return draw(); }
   if (d.add !== undefined) return add(+d.add);
   if (d.un !== undefined) return change(g => { g.seen[+d.un]--; });
-  if (d.tab) { S.tab = d.tab; return draw(); }
+  if (d.kong) return doKong(d.kong, +d.t);
+  if (d.call) return callTile(d.call, +d.low, S.claim);
+  if (d.tab) { if (d.tab === 'score' && S.g.rin === 2 && count() === 17) S.x.self = S.x.kongDraw = true; S.tab = d.tab; return draw(); }
   if (d.scope) { S.scope = d.scope; return draw(); }
   if (d.all) { all = !all; return drawPane(); }
   if (d.left !== undefined) { S.left = !!d.left; return draw(); }
@@ -277,19 +287,18 @@ document.addEventListener('input', e => {
 $('manual').addEventListener('toggle', () => { S.open = $('manual').open; save(); });
 const popUndo = () => { if (undo.length) { S.g = JSON.parse(undo.pop()); sel = msel = swap = null; draw(); } };
 $('undo').onclick = popUndo;
-$('clear').onclick = () => { S.claim = null; change(g => Object.assign(g, fresh())); };
+$('clear').onclick = () => { S.claim = null; S.x.kongDraw = S.x.robKong = S.x.last = false; change(g => Object.assign(g, fresh())); };
 $('demo').onclick = () => { S.tab = 'score'; undo.push(JSON.stringify(S.g)); S.g = { ...fresh(), c: code('123m 456m 77m 99m 9m'.replace('99m 9m', '999m')), melds: [{ k: 'pon', t: 31 }, { k: 'pon', t: 27 }], last: 5, win: 5, sample: true }; sel = null; draw(); };
 
 /* ---------- 辨識結果 ---------- */
 const HINT = { mine: '整排牌放滿照片、避免反光。吃碰和花牌可以一起拍，和手牌隔開一點。', table: '從上方拍牌河與別人亮出的牌。每張照片會取代上次的紀錄。' };
 function parse(boxes) {
-  const g = fresh(), { hand, melds, over } = splitHand(boxes.filter(b => b.t < 34), 5), old = S.g.sample ? [] : S.g.melds;
+  const g = fresh(), r = splitHand(boxes.filter(b => b.t < 34), 5, S.g.sample ? [] : S.g.melds);
   boxes.forEach(b => { if (b.t >= 34) g.fl[b.t - 34] = true; });
   if (!S.g.sample) S.g.fl.forEach((f, i) => { if (f) g.fl[i] = true; });
-  g.melds = melds.map(({ k, t }) => ({ k, t }));
-  if (!melds.length && old.length && [16, 17].includes(hand.length + old.length * 3)) g.melds = old;   // 吃碰不在畫面裡：沿用已記錄的
-  for (const b of hand) { g.c[b.t]++; g.last = b.t; if (b.p < SURE) g.unsure.push(b.t); }
-  return { g, n: E.total(g.c, g.melds), over };
+  g.melds = r.melds.map(({ k, t }) => ({ k, t }));
+  for (const b of r.hand) { g.c[b.t]++; g.last = b.t; if (b.p < SURE) g.unsure.push(b.t); }
+  return { ...r, g, n: E.total(g.c, g.melds) };
 }
 const setHand = p => { S.claim = null; if (S.tab === 'rules') S.tab = 'play'; change(s => Object.assign(s, p.g, { seen: s.sample ? zero() : s.seen })); };
 function photoMine(boxes) {
@@ -313,25 +322,25 @@ function claimList(t) {
   const info = o => o.k === 'win' ? `約 ${payoff(S.g.melds)(S.g.c, t).tai} 台` : `${o.need === 1 ? `聽牌，等 ${o.list.map(a => nm(a.t)).join('、')}，還有 ${o.count} 張` : `${readyText(o.need)}，${o.count} 張可進`}${o.cut !== undefined ? `，接著打 ${nm(o.cut)}` : ''}。胡牌率約 ${pct(o)}`;
   return [pick, ...options.filter(o => o !== pick)].map(o => ({ k: o.k, low: o.low, word: word(o), info: info(o), done: o.k === 'win' ? '胡了，去算台' : o.k === 'pass' ? '沒叫' : `我${word(o)}了` }));
 }
-const outTile = t => { S.claim = null; change(g => { g.c[t]--; const i = g.unsure.indexOf(t); if (i >= 0) g.unsure.splice(i, 1); g.seen[t]++; g.last = null; g.win = null; }); };
+const outTile = t => { S.claim = null; change(g => { g.c[t]--; const i = g.unsure.indexOf(t); if (i >= 0) g.unsure.splice(i, 1); g.seen[t]++; g.last = null; g.win = null; g.ban = null; g.rin = 0; }); };
 const Bot = {
   sets: 5, base: 16, unit: '台', flowers: true, scope: () => S.scope, sample: () => S.g.sample, count, hand: () => S.g, draw: () => draw(), parse, setHand, setTable,
   photo: (b, s) => s === 'mine' ? photoMine(b) : say(setTable(b)),
   caps: () => [...Array(34).fill(4), ...Array(8).fill(1)], capsNow: () => [...zero().map((_, t) => Math.max(0, usedOf(t))), ...S.g.fl.map(f => f ? 0 : 1)],
   tiles: () => Array.from({ length: 42 }, (_, t) => t),
   faces() { const g = S.g, l = []; g.c.forEach((k, t) => { for (let i = 0; i < k; i++) l.push({ id: t, t }); }); const li = g.last !== null && count() === 17 ? l.map(x => x.t).lastIndexOf(g.last) : -1; if (li >= 0) { const [x] = l.splice(li, 1); x.last = true; l.push(x); } for (const t of g.unsure) { const x = l.find(q => q.t === t && !q.q); if (x) x.q = true; } return { faces: l, melds: [...g.melds.map(m => E.meldTiles(m)), ...(g.fl.some(Boolean) ? [g.fl.flatMap((f, i) => f ? [34 + i] : [])] : [])] }; },
-  drawn: t => change(g => { g.c[t]++; g.last = t; g.win = null; g.skip = {}; }), flower: t => change(g => { g.fl[t - 34] = true; }), out: outTile,
+  drawn: t => change(g => took(g, t)), kong: doKong, all(f) { undo.push(JSON.stringify(S.g)); batch = true; try { f(); } finally { batch = false; } }, rin: () => S.g.rin, just: () => !!S.g.ban, flower: t => change(g => { g.fl[t - 34] = true; }), out: outTile,
   del: t => change(g => { g.c[t]--; g.last = null; g.unsure = g.unsure.filter(x => x !== t); }),
   fix(o, t) { if (t !== o && usedOf(t) < 1) return `${nm(t)} 已經有四張了`; change(g => { g.c[o]--; g.c[t]++; const i = g.unsure.indexOf(o); if (i >= 0) g.unsure.splice(i, 1); if (g.last === o) g.last = t; }); },
-  call(k, low, t) { const m = { k, t: low }, use = E.meldTiles(m); use.splice(use.indexOf(t), 1); S.claim = null; change(g => { use.forEach(u => g.c[u]--); g.melds = [...g.melds, m]; g.last = null; g.win = null; }); },
+  call: callTile,
   advice() {
     const g = S.g; if (E.need(g.c, zero().map(() => 4), 5 - g.melds.length, { ligu: S.x.ligu }) === 0) return { win: true, title: '胡了！', text: '這副牌已經完成。' };
     const D = E.discards(g.c, g.melds, g.seen, { ligu: S.x.ligu }, payoff(g.melds)), b = D[0];
-    return { id: b.t, text: `${b.need === 1 ? `聽牌，等 ${b.list.map(a => nm(a.t)).join('、')}，還有 ${b.count} 張` : `${readyText(b.need)}，${b.count} 張可進`}。胡牌率約 ${pct(b)}`, alts: D.slice(1, 4).filter(d => d.need === b.need).map(d => ({ id: d.t, pct: pct(d) })) };
+    return { id: b.t, pct: pct(b), text: `${b.need === 1 ? `聽牌，等 ${b.list.map(a => nm(a.t)).join('、')}，還有 ${b.count} 張` : `${readyText(b.need)}，${b.count} 張可進`}。胡牌率約 ${pct(b)}`, alts: D.slice(1, 4).filter(d => d.need === b.need).map(d => ({ id: d.t, pct: pct(d) })), kongs: kongList(b) };
   },
   waiting() { const r = E.assess(S.g.c.slice(), E.remain(S.g.c, S.g.melds, S.g.seen), 5 - S.g.melds.length, { ligu: S.x.ligu }); return `${r.need === 1 ? `聽牌，等 ${r.list.map(a => nm(a.t)).join('、')}，還有 ${r.count} 張` : `${readyText(r.need)}，${r.count} 張可進`}。胡牌率約 ${pct(r)}`; },
   claim: claimList, left: () => S.left, setLeft: v => { S.left = v; save(); }, skip: t => { if (usedOf(t) > 0) change(g => { g.seen[t]++; }); },
-  win: t => { S.tab = 'score'; Object.assign(S.x, { self: false }); change(g => { g.c[t]++; g.last = g.win = t; g.skip = {}; }); }, score: () => { S.tab = 'score'; S.x.self = true; S.g.win = S.g.last; },
+  win: t => { S.tab = 'score'; Object.assign(S.x, { self: false }); change(g => { g.c[t]++; g.last = g.win = t; g.skip = {}; }); }, score: () => { S.tab = 'score'; S.x.self = true; S.x.kongDraw = S.g.rin === 2; S.g.win = S.g.last; },
   undo: () => popUndo(), clear: () => $('clear').click(),
 };
 startUI(Bot);
