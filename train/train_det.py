@@ -17,10 +17,13 @@ class DS(torch.utils.data.IterableDataset):
                         if 0 <= jx < G and 0 <= jy < G: m[jy, jx] = 1; r[:, jy, jx] = (x - jx, y - jy, math.log(lo / 16), math.log(max(sh, 4) / 16), math.cos(2 * an), math.sin(2 * an))
             yield torch.from_numpy(im).permute(2, 0, 1), torch.from_numpy(h), torch.from_numpy(r), torch.from_numpy(m)
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('data'); p.add_argument('out'); p.add_argument('--all', action='store_true'); p.add_argument('--steps', type=int, default=5000); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument('data'); p.add_argument('out'); p.add_argument('--all', action='store_true'); p.add_argument('--jp'); p.add_argument('--init'); p.add_argument('--steps', type=int, default=5000); a = p.parse_args()
     T = [t for t in load_tiles(a.data) if a.all or not held(t[0])] + font_tiles(); D = 'cuda'
+    if a.jp: T += japanese(a.jp) + painted_fives(T)
     dl = iter(torch.utils.data.DataLoader(DS(T), 16, num_workers=8, pin_memory=True, persistent_workers=True, prefetch_factor=3))
-    net = Detector().to(D); opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=.01); sch = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-3, a.steps, pct_start=.1); sca = torch.amp.GradScaler(); t0 = time.time(); acc = np.zeros(2)
+    net = Detector().to(D)
+    if a.init: net.load_state_dict(torch.load(a.init))
+    opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=.01); sch = torch.optim.lr_scheduler.OneCycleLR(opt, 1e-3 if a.init else 3e-3, a.steps, pct_start=.1); sca = torch.amp.GradScaler(); t0 = time.time(); acc = np.zeros(2)
     for i in range(a.steps):
         x, h, r, m = (v.to(D, non_blocking=True) for v in next(dl))
         with torch.autocast(D): o = net(x.float() / 255)

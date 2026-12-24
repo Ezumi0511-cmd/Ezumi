@@ -1,5 +1,5 @@
 // 由 build.py 產生，請勿手改
-const V = 'mj-e19e77393842', FILES = ["./", "engine.js", "fonts/tile.woff2", "icons/180.png", "icons/192.png", "icons/512.png", "index.html", "manifest.webmanifest", "model/cls.onnx", "model/det.onnx", "ort/ort-wasm-simd-threaded.mjs", "ort/ort-wasm-simd-threaded.wasm", "ort/ort.wasm.min.js", "recog.js"];
+const V = 'mj-d408b3d460dd', FILES = ["./", "engine.js", "fonts/tile.woff2", "icons/180.png", "icons/192.png", "icons/512.png", "index.html", "manifest.webmanifest", "model/cls.onnx", "model/det.onnx", "ort/ort-wasm-simd-threaded.mjs", "ort/ort-wasm-simd-threaded.wasm", "ort/ort.wasm.min.js", "recog.js", "riichi.html", "riichi.js", "style.css", "ui.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('mj-') && n !== V).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

@@ -8,8 +8,9 @@ const Engine = (() => {
   /* ---------- 還差幾張才胡（精確值） ---------- */
   // 每一門花色算出 table[m * 2 + p]：湊出 m 組面子、p 個眼，最少要補幾張。
   const memo = new Map();
-  function suitTable(c, lim, o, ponsOnly) {
-    let key = ponsOnly ? 'p' : 'n';
+  // mode：n 一般、p 只准刻子、y 每組都要帶么九（日麻的全帶）
+  function suitTable(c, lim, o, mode = 'n') {
+    let key = mode;
     for (let i = 0; i < 9; i++) key += c[o + i] + '' + lim[o + i];
     const hit = memo.get(key);
     if (hit) return hit;
@@ -18,12 +19,12 @@ const Engine = (() => {
     cur[0] = 0;
     for (let i = 0; i < 9; i++) {
       const nxt = new Uint8Array(300).fill(INF), have = c[o + i], max = lim[o + i];
-      const runs = i <= 6 && !ponsOnly ? 4 : 0;
+      const runs = mode === 'p' || i > 6 || (mode === 'y' && i % 6) ? 0 : 4, same = mode !== 'y' || i % 8 === 0 ? 2 : 1;
       for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) for (let m = 0; m <= SETS; m++) for (let p = 0; p < 2; p++) {
         const v = cur[at(a, b, m, p)];
         if (v === INF) continue;
         for (let n = 0; n <= runs && a + b + n <= max; n++)
-          for (let k = 0; k < 2; k++) for (let q = 0; q < 2 - p; q++) {
+          for (let k = 0; k < same; k++) for (let q = 0; q < Math.min(same, 2 - p); q++) {
             const used = a + b + n + 3 * k + 2 * q, sets = m + n + k;
             if (used > max || sets > SETS) continue;
             const j = at(b, n, sets, p + q), cost = v + Math.max(0, used - have);
@@ -81,11 +82,13 @@ const Engine = (() => {
     return cur[15];
   }
   // opt.suit：只准用這一門（加字牌）；opt.pons：只准刻子；opt.ligu：允許嚦咕嚦咕
+  // opt.fn：由日麻提供的計算方式
   function need(c, lim, sets, opt = {}) {
+    if (opt.fn) return opt.fn(c, lim);
     let acc = honorTable(c, lim);
     if (opt.noHonor) { acc = new Uint8Array(12).fill(INF); acc[0] = 0; }
     for (let s = 0; s < 3; s++)
-      if (opt.suit === undefined || opt.suit === s) acc = join(acc, suitTable(c, lim, s * 9, opt.pons));
+      if (opt.suit === undefined || opt.suit === s) acc = join(acc, suitTable(c, lim, s * 9, opt.pons ? 'p' : opt.yao ? 'y' : 'n'));
     let r = acc[sets * 2 + 1];
     if (opt.ligu && sets === SETS) r = Math.min(r, needLigu(c, lim));
     return r;
@@ -113,58 +116,94 @@ const Engine = (() => {
     }
     return { need: n, list, count };
   }
-  // 17 張：每一種打法的結果，最好的排第一。value(c, t) 傳回胡 t 時的收入，用來比較聽牌。
-  function discards(c0, melds, seen, opt = {}, value) {
-    const c = c0.slice(), sets = SETS - melds.length, rem = remain(c, melds, seen), out = [];
-    const best = need(c, limits(c, rem), sets, opt);
-    for (let t = 0; t < 34; t++) if (c[t]) {
-      c[t]--; // 打出去的牌拿不回來，所以 rem 不加回
-      const n = need(c, limits(c, rem), sets, opt);
-      const r = n <= Math.max(best, 1) || best === 0 ? accepts(c, rem, sets, opt) : { need: n, list: [], count: 0 };
-      r.t = t;
-      r.rank = r.count;
-      if (r.need === 1 && value) {
-        r.rank = 0;
-        for (const a of r.list) { const v = value(c, a.t); a.tai = v.tai; r.rank += a.n * v.pay; }
-      } else if (r.need === 2) {
-        // 一進聽：再看進張之後能聽到幾張
-        r.rank = 0;
+  /* ---------- 估計胡牌率 ----------
+     只看能不能胡，不看大小。每巡的機率：自己摸到，加上別人打出來；同時每巡有 HAZ 的機會被別人先胡。
+     數字是用來比較打法的估計值，不是精確機率。 */
+  const HAZ = .06, RON = 2.05;
+  function readyWin(x, U, T) {                    // x：等的張數 × 每巡看得到幾次
+    if (T <= 0 || !x) return 0;
+    const p = Math.min(.95, x / U), q = (1 - p) * (1 - HAZ);
+    return p * (1 - q ** T) / (1 - q);
+  }
+  function step(f, T, next) { let s = 0, k = 1; for (let t = 1; t <= T; t++) { s += k * f * (1 - HAZ) * next(T - t); k *= (1 - f) * (1 - HAZ); } return s; }
+  const TYPICAL = [0, 6, 17, 28, 40, 52, 60, 66];  // 各階段常見的進張數，用來估計還看不到的後段
+  function farWin(n, count, U, T) { return n <= 1 ? readyWin(count * RON, U, T) : step(Math.min(.9, count / U), T, r => farWin(n - 1, TYPICAL[Math.min(7, n - 1)], U, r)); }
+  const turns = (rem, opt) => { const U = Math.max(1, rem.reduce((a, b) => a + b, 0)); return [U, Math.max(1, Math.min(18, Math.round((U - (opt.out || 64)) / 4)))]; };
+  // 打完牌的手牌（16 或 13 張）：進張與估計胡牌率
+  function assess(c, rem, sets, opt = {}, deep = true) {
+    const r = accepts(c, rem, sets, opt), [U, T] = turns(rem, opt), reach = (w, l) => w * (opt.ron ? opt.ron(c, l) : RON);
+    if (r.need === 1) r.win = readyWin(reach(r.count, r.list), U, T);
+    else if (r.need === 2) {
+      r.win = 0; let sum = 0; const memoX = new Map();
+      for (const a of r.list) {
+        c[a.t]++; rem[a.t]--;
+        let x = 0, w = 0;
+        for (let d = 0; d < 34; d++) if (c[d]) {
+          c[d]--;
+          const n = accepts1(c, rem, sets, opt); if (n) { const y = reach(n.count, n.list); if (y > x || !w) { x = y; w = n.count; } }
+          c[d]++;
+        }
+        c[a.t]--; rem[a.t]++;
+        if (!memoX.has(x)) memoX.set(x, seriesFor(r.count / U, T, v => readyWin(x, U, v)));
+        r.win += a.n / U * memoX.get(x); sum += a.n * w;
+      }
+      r.wait = r.count ? sum / r.count : 0;
+    } else {
+      r.win = farWin(r.need, r.count, U, T);
+      if (r.need === 3 && deep) {                  // 兩進聽：再往下看一層
+        r.win = 0;
         for (const a of r.list) {
           c[a.t]++; rem[a.t]--;
-          let w = 0;
-          for (let d = 0; d < 34; d++) if (c[d]) {
-            c[d]--;
-            if (need(c, limits(c, rem), sets, opt) === 1) w = Math.max(w, accepts(c, rem, sets, opt).count);
-            c[d]++;
-          }
+          let best = 0;
+          for (let d = 0; d < 34; d++) if (c[d]) { c[d]--; if (need(c, limits(c, rem), sets, opt) === 2) best = Math.max(best, accepts(c, rem, sets, opt).count); c[d]++; }
           c[a.t]--; rem[a.t]++;
-          r.rank += a.n * w;
+          r.win += a.n / U * seriesFor(r.count / U, T, v => farWin(2, best, U, v));
         }
-        r.wait = r.count ? r.rank / r.count : 0;
       }
+    }
+    return r;
+  }
+  function accepts1(c, rem, sets, opt) { return need(c, limits(c, rem), sets, opt) === 1 ? accepts(c, rem, sets, opt) : null; }
+  function seriesFor(f, T, next) { let s = 0, k = 1; for (let t = 1; t <= T; t++) { s += k * (1 - HAZ) * next(T - t); k *= (1 - Math.min(.95, f)) * (1 - HAZ); } return s; }
+
+  // 摸牌後：每一種打法的結果，估計胡牌率最高的排第一。value(c, t) 只用來標示台數或點數，不影響排序
+  function discards(c0, melds, seen, opt = {}, value) {
+    const c = c0.slice(), sets = SETS - melds.length, rem = remain(c, melds, seen), out = [];
+    const best = need(c, limits(c, rem), sets, opt), last = Math.max(best, 1);
+    for (let t = 0; t < 34; t++) if (c[t] && !(opt.ban && opt.ban.includes(t))) {
+      c[t]--; // 打出去的牌拿不回來，所以 rem 不加回
+      const n = need(c, limits(c, rem), sets, opt), r = n <= last ? assess(c, rem, sets, opt, false) : { need: n, list: [], count: 0, win: 0 };
+      r.t = t;
+      if (r.need === 1 && value) for (const a of r.list) Object.assign(a, value(c, a.t));
       c[t]++;
       out.push(r);
     }
-    // 條件相同時先丟字牌，再丟靠邊的牌
+    // 胡牌率相同時：先丟價值低的，再丟字牌與靠邊的牌
     const edge = t => t >= 27 ? 9 : Math.abs(t % 9 - 4);
-    return out.sort((a, b) => a.need - b.need || b.rank - a.rank || b.count - a.count || edge(b.t) - edge(a.t));
+    const order = (a, b) => a.need - b.need || (Math.abs(b.win - a.win) > 1e-9 ? b.win - a.win : 0) || b.count - a.count || (opt.keep ? opt.keep(a.t) - opt.keep(b.t) : 0) || edge(b.t) - edge(a.t);
+    out.sort(order);
+    if (out[0] && out[0].need === 3) {             // 前幾名再細算一次
+      for (const r of out.filter(r => r.need === 3).slice(0, 6)) { c[r.t]--; r.win = 10 + assess(c, rem, sets, opt, true).win; c[r.t]++; }
+      out.sort(order); out.forEach(r => { if (r.win >= 10) r.win -= 10; });
+    }
+    return out;
   }
   // 別人打出 t：胡、碰、槓、吃、過
   function claims(c0, melds, seen, t, left, opt, value) {
     const c = c0.slice(), sets = SETS - melds.length, rem = remain(c, melds, seen);
-    const pass = accepts(c, rem, sets, opt), out = [];
+    const pass = assess(c, rem, sets, opt), out = [];
     c[t]++;
-    const win = need(c, c.map(() => 4), sets, opt) === 0;
+    const win = opt.win ? opt.win(c, t) : need(c, c.map(() => 4), sets, opt) === 0;
     c[t]--;
     if (win) out.push({ k: 'win', need: 0, count: 0, list: [] });
     const tryMeld = (k, low, use) => {
       const d = c.slice();
       for (const u of use) if (--d[u] < 0) return;
-      const ms = [...melds, { k, t: low }];
-      if (k === 'kong') out.push({ k, low, ...accepts(d, remain(d, ms, seen), sets - 1, opt) });
-      else { const b = discards(d, ms, seen, opt, value)[0]; if (b) out.push({ k, low, ...b, cut: b.t }); }
+      const ms = [...melds, { k, t: low }], o = opt.make ? { ...opt, fn: opt.make(ms), ban: k === 'chi' ? [t, low === t ? t + 3 : low + 2 === t ? t - 3 : t].filter(x => x >= 0 && (x / 9 | 0) === (t / 9 | 0)) : [t] } : opt;
+      if (k === 'kong') out.push({ k, low, ...assess(d, remain(d, ms, seen), sets - 1, o) });
+      else { const b = discards(d, ms, seen, o, value && value(ms))[0]; if (b) out.push({ k, low, ...b, cut: b.t }); }
     };
-    if (melds.length < SETS) {
+    if (melds.length < (opt.total || SETS)) {
       tryMeld('pon', t, [t, t]);
       tryMeld('kong', t, [t, t, t]);
       if (left && t < 27) for (let low = t - 2; low <= t; low++)
@@ -172,10 +211,9 @@ const Engine = (() => {
           tryMeld('chi', low, [low, low + 1, low + 2].filter(x => x !== t));
     }
     out.push({ k: 'pass', ...pass });
-    const val = x => x.k === 'win' ? 1e9 : -x.need * 1e4 + x.count + (x.k === 'pass' ? .5 : 0);
-    // 鳴牌必須真的前進一步才值得，否則保留門清
-    const ok = out.filter(x => x.k === 'win' || x.k === 'pass' || x.need < pass.need);
-    const pick = ok.sort((a, b) => val(b) - val(a))[0];
+    // 只比估計胡牌率；差不多時不叫牌，留著門清比較靈活
+    const val = x => x.k === 'win' ? 9 : x.win + (x.k === 'pass' ? .01 : 0);
+    const pick = out.slice().sort((a, b) => val(b) - val(a))[0];
     return { options: out, pick };
   }
   // 大牌路線：離湊一色、清一色、碰碰胡還差幾張
@@ -323,5 +361,5 @@ const Engine = (() => {
     if (x.dealer === 'me') return [{ ...row('三家各付', true), times: 3 }];
     return [{ ...row('莊家', true), times: 1 }, { ...row('兩位閒家各付', false), times: 2 }];
   }
-  return { name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, routes, score, payments, total, meldTiles, decompose };
+  return { assess, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, routes, score, payments, total, meldTiles, decompose };
 })();

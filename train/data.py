@@ -44,6 +44,29 @@ def font_tiles():
         out.append((9001, 33, np.full((TH, TW, 3), np.clip(np.array([242, 238, 224]) + np.random.randint(-14, 12, 3), 0, 255), np.uint8)))
     return out
 
+def japanese(folder):
+    """日式牌面（FluffyStuff/riichi-mahjong-tiles，CC0）轉成的 PNG，檔名為「類別_序號.png」；另加全白的「白」。"""
+    out = []
+    for f in sorted(Path(folder).glob('*.png')):
+        a = np.array(Image.open(f).convert('RGBA').resize((TW, TH), Image.LANCZOS)).astype(np.float32); c = int(f.stem.split('_')[0])
+        for _ in range(3):
+            bg = np.array([246, 242, 228]) + np.random.randint(-18, 9, 3) + np.random.randint(-6, 6); k = a[..., 3:] / 255
+            out.append((8000, c, np.clip(a[..., :3] * k + bg * (1 - k), 0, 255).astype(np.uint8)))
+    for _ in range(14):
+        im = np.full((TH, TW, 3), np.array([244, 240, 226]) + np.random.randint(-22, 11, 3), np.float32) + np.linspace(-1, 1, TH)[:, None, None] * np.random.uniform(-12, 12)
+        e = np.random.randint(1, 5); im[:e] *= .85; im[-e:] *= .8; im[:, :e] *= .9; im[:, -e:] *= .85
+        out.append((8000, 33, np.clip(im, 0, 255).astype(np.uint8)))
+    return out
+
+def painted_fives(tiles):
+    """把普通的五染紅，讓模型認得赤五仍是五。"""
+    out = []
+    for i, c, im in tiles:
+        if c not in (4, 13, 22) or i >= 9000: continue
+        v = im.astype(np.float32); lo, hi = v.min(2), v.max(2); m = (lo < 150) | (hi - lo > 60); z = np.minimum(lo, 150)
+        v[m] = np.stack([np.maximum(170, hi), z * .45, z * .45], 2)[m]; out.append((8500, c, v.astype(np.uint8)))
+    return random.sample(out, min(len(out), 36))
+
 # ---------- 合成牌桌 ----------
 def background(S):
     base = np.array(random.choice([(20, 90, 60), (25, 70, 120), (110, 30, 35), (120, 85, 50), (200, 190, 175), (60, 60, 65), (170, 130, 90), (225, 225, 228), (40, 110, 90)]), np.float32) + np.random.randn(3) * 18

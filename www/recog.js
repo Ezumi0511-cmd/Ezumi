@@ -44,6 +44,20 @@ const Recog = (() => {
     for (const b of found.sort((a, b) => b.s - a.s)) if (keep.every(q => Math.hypot(q.x - b.x, q.y - b.y) > .55 * Math.min(q.w, b.w))) keep.push(b);
     return keep;
   }
+  // 赤五：五筒五條看整張圖案是不是幾乎全紅；五萬的「萬」本來就是紅的，所以上下兩半都要紅（不受牌顛倒影響）
+  function redFive(d, o, t) {
+    const n = CW * CH, white = [0, 1, 2].map(k => { const v = Array.from(d.subarray(o + k * n, o + k * n + n)).sort((a, b) => a - b); return Math.max(.15, v[n * .85 | 0]); });
+    const part = (y0, y1) => {
+      let ink = 0, red = 0;
+      for (let y = CH * y0 | 0; y < CH * y1; y++) for (let x = CW * .2 | 0; x < CW * .8; x++) {
+        const [r, g, b] = [0, 1, 2].map(k => d[o + k * n + y * CW + x] / white[k]);
+        if (Math.min(r, g, b) > .72) continue;
+        ink++; if (r - Math.max(g, b) > .16) red++;
+      }
+      return ink > 20 ? red / ink : 0;
+    };
+    return t === 4 ? Math.min(part(.1, .4), part(.6, .9)) > .62 : part(.1, .9) > .72;
+  }
   async function classify(src, boxes) {
     // 先縮到牌寬約 128 像素，再逐張轉正裁切；正放與倒放各算一次取平均
     const mw = boxes.map(b => b.w).sort((a, b) => a - b)[boxes.length >> 1], k = Math.min(1, 110 / mw);
@@ -65,6 +79,7 @@ const Recog = (() => {
         const p = new Float32Array(43);
         for (let f = 0; f < 2; f++) { const r = o.subarray((i * 2 + f) * 43, (i * 2 + f + 1) * 43), mx = Math.max(...r); let z = 0; for (const v of r) z += Math.exp(v - mx); r.forEach((v, j) => p[j] += Math.exp(v - mx) / z / 2); }
         const q = p.subarray(0, 42); b.t = q.indexOf(Math.max(...q)); b.p = p[b.t]; b.no = p[42];
+        if (b.t < 27 && b.t % 9 === 4) b.red = redFive(buf, i * 2 * 3 * m, b.t);
       });
     }
     return boxes.filter(b => b.no < (b.s > .5 ? .9 : .5));   // 位置很確定時，只有非常肯定不是牌才丟掉

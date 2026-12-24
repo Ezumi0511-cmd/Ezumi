@@ -1,9 +1,10 @@
 import sys, time, argparse, random, numpy as np, torch, torch.nn.functional as F
 from data import *; from nets import Classifier
-p = argparse.ArgumentParser(); p.add_argument('data'); p.add_argument('out'); p.add_argument('--all', action='store_true'); p.add_argument('--extra'); p.add_argument('--steps', type=int, default=5000); a = p.parse_args()
+p = argparse.ArgumentParser(); p.add_argument('data'); p.add_argument('out'); p.add_argument('--all', action='store_true'); p.add_argument('--extra'); p.add_argument('--jp'); p.add_argument('--init'); p.add_argument('--steps', type=int, default=5000); a = p.parse_args()
 torch.manual_seed(1); np.random.seed(1); random.seed(1); D = 'cuda'; W, H = 64, 80
 T = load_tiles(a.data); tr = [t for t in T if a.all or not held(t[0])] + font_tiles(); te = [t for t in T if held(t[0])]
 if a.extra: z = np.load(a.extra); tr += [(5000, int(l), im) for l, im in zip(z['y'], z['x'])]
+if a.jp: tr += japanese(a.jp) + painted_fives(tr)
 X = torch.tensor(np.stack([t[2] for t in tr])).permute(0, 3, 1, 2).float().to(D) / 255; Y = np.array([t[1] for t in tr])
 by = [np.where(Y == c)[0] for c in range(42)]; real = [i[[tr[j][0] < 9000 for j in i]] for i in by]
 print('train', len(tr), 'test', len(te), 'min per class', min(map(len, by)))
@@ -41,9 +42,11 @@ def batch(n):
     if random.random() < .3: x = F.avg_pool2d(x, 3, 1, 1)
     x = (x + torch.randn_like(x) * R(n, 0, .06)).clamp(0, 1)
     Yt = torch.tensor(y, device=D).long(); Yt[neg] = 42
-    solid = torch.rand(n, device=D) < .03; x[solid] = (torch.rand(int(solid.sum()), 3, 1, 1, device=D) * .8 + torch.randn(int(solid.sum()), 3, H, W, device=D) * .05).clamp(0, 1); Yt[solid] = 42
+    solid = torch.rand(n, device=D) < .03; x[solid] = (torch.rand(int(solid.sum()), 3, 1, 1, device=D) * torch.tensor([.8, .75, .55], device=D).view(1, 3, 1, 1) + torch.randn(int(solid.sum()), 3, H, W, device=D) * .05).clamp(0, 1); Yt[solid] = 42
     return x, Yt
-net = Classifier().to(D); opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=.02); sch = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-3, a.steps, pct_start=.1); sca = torch.amp.GradScaler()
+net = Classifier().to(D)
+if a.init: net.load_state_dict(torch.load(a.init))
+opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=.02); sch = torch.optim.lr_scheduler.OneCycleLR(opt, 1.2e-3 if a.init else 3e-3, a.steps, pct_start=.1); sca = torch.amp.GradScaler()
 def test():
     net.eval(); X2 = torch.tensor(np.stack([t[2] for t in te])).permute(0, 3, 1, 2).float().to(D) / 255; y = np.array([t[1] for t in te]); o = []
     with torch.no_grad():
@@ -55,5 +58,5 @@ for i in range(a.steps):
     x, y = batch(256)
     with torch.autocast(D): l = F.cross_entropy(net(x), y, label_smoothing=.05)
     opt.zero_grad(); sca.scale(l).backward(); sca.step(opt); sca.update(); sch.step()
-    if i % 1000 == 999 or i == 199:
+    if i % 1000 == 999 or i == a.steps - 1:
         e = test(); print(i + 1, f'loss {l.item():.3f} held-out {1 - len(e) / 2 / len(te):.4f}', f'{time.time() - t0:.0f}s', e[:14] if i == a.steps - 1 else '', flush=True); torch.save(net.state_dict(), a.out)
