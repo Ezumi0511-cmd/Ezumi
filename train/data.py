@@ -1,0 +1,133 @@
+"""牌面素材與合成場景。資料：Camerash/mahjong-dataset（MIT）。"""
+import csv, math, random
+from pathlib import Path
+import cv2, numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+TW, TH = 120, 160
+NAMES = [n + s for s in '萬筒條' for n in '一二三四五六七八九'] + list('東南西北中發白') + list('春夏秋冬梅蘭菊竹')
+FIX = {133: 8, 350: 9}                       # 資料集裡標錯的兩張
+HOLD = [(1, 140), (504, 545)]                # 整副保留作測試：手機實拍的第 1 副、花色特殊的第 11 副
+held = lambda i: any(a <= i <= b for a, b in HOLD)
+
+def to_index(lab):                           # 資料集 1-42 → App 的 0-41
+    if lab <= 9: return 8 + lab
+    if lab <= 18: return 8 + lab
+    if lab <= 27: return lab - 19
+    return lab - 1
+
+def load_tiles(root):
+    root, out = Path(root), []
+    for r in csv.DictReader(open(root / 'tiles-data' / 'data.csv', encoding='utf-8-sig')):
+        i = int(r['image-name'].split('.')[0]); p = root / 'tiles-resized' / r['image-name']
+        if not p.exists(): continue
+        im = np.array(Image.open(p).convert('RGB').resize((TW, TH), Image.LANCZOS))
+        out.append((i, to_index(FIX.get(i, int(r['label']))), im))
+    return out
+
+def font_tiles():
+    """用系統字型補上不同寫法（五/伍、萬/万）的萬子與字牌，以及全白的白板。"""
+    out, W = [], Path('C:/Windows/Fonts')
+    fonts = [f for f in ('kaiu.ttf', 'msjhbd.ttc', 'mingliu.ttc', 'msyhbd.ttc') if (W / f).exists()]
+    for f in fonts:
+        for c in list(range(9)) + list(range(27, 33)):
+            for v in range(2):
+                bg = tuple(int(x) for x in np.clip(np.array([244, 240, 226]) + np.random.randint(-14, 11, 3), 0, 255))
+                im = Image.new('RGB', (TW, TH), bg); d = ImageDraw.Draw(im)
+                ink = random.choice([(20, 60, 170), (25, 25, 30)])
+                def put(s, y, size, col): d.text((TW / 2, y), s, font=ImageFont.truetype(str(W / f), size), fill=col, anchor='mm', stroke_width=random.randint(0, 2), stroke_fill=col)
+                if c < 9:
+                    put(('一二三四伍六七八九' if v else '一二三四五六七八九')[c], 48, 54, ink); put('萬' if v or c % 2 else '万', 110, 58, (190, 30, 30))
+                else: put(NAMES[c], 80, 88, {31: (200, 30, 30), 32: (20, 120, 60)}.get(c, ink))
+                out.append((9000, c, np.array(im)))
+    for _ in range(4):
+        out.append((9001, 33, np.full((TH, TW, 3), np.clip(np.array([242, 238, 224]) + np.random.randint(-14, 12, 3), 0, 255), np.uint8)))
+    return out
+
+# ---------- 合成牌桌 ----------
+def background(S):
+    base = np.array(random.choice([(20, 90, 60), (25, 70, 120), (110, 30, 35), (120, 85, 50), (200, 190, 175), (60, 60, 65), (170, 130, 90), (225, 225, 228), (40, 110, 90)]), np.float32) + np.random.randn(3) * 18
+    k = random.choice([2, 4, 9, 30])
+    n = cv2.resize(np.random.randn(max(2, S // (k * random.choice([1, 1, 12]))), max(2, S // k), 1).astype(np.float32), (S, S))[..., None] * random.uniform(2, 16)
+    g = np.linspace(-1, 1, S, dtype=np.float32); g = g[None, :, None] * random.uniform(-35, 35) + g[:, None, None] * random.uniform(-35, 35)
+    im = np.clip(base + n + g, 0, 255).astype(np.uint8).copy()
+    for _ in range(random.choice([0, 0, 2, 6, 12])):       # 雜物：不是牌的東西
+        c = tuple(int(x) for x in np.random.randint(0, 256, 3)); x, y = np.random.randint(0, S, 2).tolist(); s = random.randint(8, 160)
+        t = random.random()
+        if t < .3: cv2.circle(im, (x, y), s // 2, c, random.choice([-1, 2, 5]))
+        elif t < .6: cv2.fillPoly(im, [cv2.boxPoints(((x, y), (s, random.randint(6, 200)), random.uniform(0, 90))).astype(np.int32)], c)
+        elif t < .8: cv2.line(im, (x, y), tuple(np.random.randint(0, S, 2).tolist()), c, random.randint(1, 12))
+        else: cv2.putText(im, ''.join(random.choices('ABC019#XYZ', k=4)), (x, y), 0, random.uniform(.4, 2), c, 2)
+    return im
+
+_m = np.zeros((TH, TW), np.uint8); cv2.rectangle(_m, (9, 0), (TW - 10, TH - 1), 255, -1); cv2.rectangle(_m, (0, 9), (TW - 1, TH - 10), 255, -1)
+for _p in ((9, 9), (TW - 10, 9), (9, TH - 10), (TW - 10, TH - 10)): cv2.circle(_m, _p, 9, 255, -1)
+MASK = _m
+
+def scene(bank, S=640):
+    """回傳影像與每張正面牌的 (cx, cy, 長邊, 短邊, 長軸角度)。bank：{類別: [圖…]}"""
+    im = background(S); used = np.zeros((S // 4, S // 4), np.uint8); quads = []
+    style = random.random(); near = random.random() < .8
+    w0 = random.uniform(26, 62) if style < .55 else random.uniform(17, 40) if style < .85 else random.uniform(50, 130)
+    back = tuple(int(x) for x in np.clip(np.array(random.choice([(20, 130, 80), (30, 90, 180), (230, 160, 40), (200, 60, 50), (190, 150, 90)])) + np.random.randint(-20, 20, 3), 0, 255))
+    sides = random.random() < .75
+    H = np.eye(3)
+    if random.random() < .75:                                # 鏡頭透視
+        j = S * random.uniform(0, .16); src = np.float32([[0, 0], [S, 0], [S, S], [0, S]])
+        H = cv2.getPerspectiveTransform(src, src + np.random.uniform(-j, j, (4, 2)).astype(np.float32))
+        im = cv2.warpPerspective(im, H, (S, S), borderMode=cv2.BORDER_REFLECT)
+    allowed = list(bank)
+    for _ in range(random.randint(1, 7) if style < .85 else random.randint(1, 4)):
+        w = w0 * random.uniform(.92, 1.08); h = w * random.uniform(1.18, 1.5)
+        cols, rows = random.choice([(random.randint(8, 18), 1), (random.randint(8, 18), 1), (random.randint(1, 6), 1), (random.randint(3, 9), random.randint(2, 4)), (1, 1)])
+        gap = random.choice([0, 0, random.uniform(0, w * .12), random.uniform(0, w * .6)]); rg = random.uniform(0, h * .3)
+        a = random.choice([0, 0, 0, 90, 180, 270]) + random.gauss(0, 7) if random.random() < .85 else random.uniform(0, 360)
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a)); ox, oy = random.uniform(-.05, 1.05) * S, random.uniform(0, 1) * S
+        L = cols * (w + gap); ox, oy = (S / 2 + random.uniform(-.2, .2) * S, oy) if abs(s) < .5 and L > S * .5 else (ox, oy)
+        group = []
+        for r in range(rows):
+            for q in range(cols):
+                x = (q - (cols - 1) / 2) * (w + gap); y = (r - (rows - 1) / 2) * (h + rg) + random.gauss(0, h * .012)
+                t = math.radians(random.gauss(0, 1.2) + (180 if random.random() < .12 else 0) + (90 if gap > w * .3 and random.random() < .1 else 0))
+                loc = np.float32([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]])
+                loc = loc @ np.float32([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]]) + np.float32([x, y])
+                pts = loc @ np.float32([[c, s], [-s, c]]) + np.float32([ox, oy])
+                pts = cv2.perspectiveTransform(pts[None], H)[0].astype(np.float32)
+                ctr = pts.mean(0)
+                if not (-w < ctr[0] < S + w and -w < ctr[1] < S + w): continue
+                chk = np.zeros_like(used); cv2.fillConvexPoly(chk, (((pts - ctr) * .84 + ctr) / 4).astype(np.int32), 1)
+                if (chk & used).any(): continue
+                group.append(pts)
+        for pts in group: cv2.fillConvexPoly(used, (pts / 4).astype(np.int32), 1)
+        if sides:                                           # 牌的厚度：整組先畫側面，再畫牌面
+            dv = np.float32([0, (1 if near else -1) * h * random.uniform(.12, .3)])
+            for col, k in ((back, 1), ((214, 206, 186), .55)):
+                for pts in group: cv2.fillConvexPoly(im, cv2.convexHull(np.concatenate([pts, pts + dv * k]).astype(np.int32)), col)
+        for pts in group:
+                ctr = pts.mean(0)
+                M = cv2.getPerspectiveTransform(np.float32([[0, 0], [TW, 0], [TW, TH], [0, TH]]), pts)
+                x0, y0 = np.floor(pts.min(0)).astype(int); x1, y1 = np.ceil(pts.max(0)).astype(int)
+                x0, y0, x1, y1 = max(0, x0), max(0, y0), min(S, x1), min(S, y1)
+                if x1 - x0 < 2 or y1 - y0 < 2: continue
+                M = np.float32([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]]) @ M
+                down = random.random() < .06
+                face = np.full((TH, TW, 3), back, np.uint8) if down else random.choice(bank[random.choice(allowed)])
+                k = max(1, int(TW / w * .7)); face = cv2.blur(face, (k, k)) if k > 1 else face
+                f = cv2.warpPerspective(face, M, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32) * random.uniform(.93, 1.05)
+                m = cv2.warpPerspective(MASK, M, (x1 - x0, y1 - y0))[..., None].astype(np.float32) / 255
+                im[y0:y1, x0:x1] = np.clip(im[y0:y1, x0:x1] * (1 - m) + f * m, 0, 255)
+                if not down and 0 <= ctr[0] < S and 0 <= ctr[1] < S:
+                    up = (pts[0] + pts[1] - pts[2] - pts[3]) / 2; rt = (pts[1] + pts[2] - pts[0] - pts[3]) / 2
+                    quads.append((ctr[0], ctr[1], float(np.hypot(*up)), float(np.hypot(*rt)), math.atan2(up[1], up[0])))
+    f = im.astype(np.float32)                                # 光線、模糊、雜訊、壓縮
+    if random.random() < .5:
+        sh = cv2.resize(np.random.uniform(.55, 1.15, (random.randint(2, 4),) * 2).astype(np.float32), (S, S), interpolation=cv2.INTER_CUBIC)[..., None]; f *= sh
+    for _ in range(random.choice([0, 0, 1, 3])):
+        g = np.zeros((S, S), np.float32); cv2.ellipse(g, tuple(np.random.randint(0, S, 2).tolist()), (random.randint(8, 70), random.randint(4, 30)), random.randint(0, 180), 0, 360, 1, -1)
+        f += cv2.GaussianBlur(g, (0, 0), random.uniform(3, 14))[..., None] * random.uniform(40, 200)
+    f = (f * np.random.uniform(.82, 1.14, 3) - 128) * random.uniform(.65, 1.3) + 128 + random.uniform(-45, 30)
+    if random.random() < .5: f = cv2.GaussianBlur(f, (0, 0), random.uniform(.3, 1.3))
+    f += np.random.randn(S, S, 1) * random.uniform(0, 9)
+    im = np.clip(f, 0, 255).astype(np.uint8)
+    if random.random() < .6: im = cv2.imdecode(cv2.imencode('.jpg', im, [1, random.randint(35, 92)])[1], 1)
+    return im, quads

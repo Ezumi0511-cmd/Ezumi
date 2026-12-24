@@ -1,0 +1,34 @@
+name: iPhone App
+on:
+  push: { branches: [main], paths: ['www/**', 'ios/**', 'package.json', 'capacitor.config.json', '.github/workflows/ios.yml'] }
+  workflow_dispatch:
+concurrency: { group: ios, cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm install --no-audit --no-fund
+      - name: 建立 iOS 專案
+        run: |
+          mv ios ios-assets
+          npx cap add ios
+          P=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 拍攝麻將牌，在手機內辨識" "$P"
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 選擇麻將牌的照片，在手機內辨識" "$P"
+          I=ios/App/App/Assets.xcassets/AppIcon.appiconset
+          f=$(ls "$I"/*.png | head -1); cp ios-assets/icon-1024.png "$f"
+          npx cap sync ios
+      - name: 編譯（未簽署，由安裝工具用你的 Apple ID 簽署）
+        run: |
+          cd ios/App
+          if [ -d App.xcworkspace ]; then T="-workspace App.xcworkspace"; else T="-project App.xcodeproj"; fi
+          xcodebuild $T -scheme App -configuration Release -sdk iphoneos -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry ../../MahjongHelper.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with: { name: MahjongHelper-ipa, path: MahjongHelper.ipa, if-no-files-found: error }

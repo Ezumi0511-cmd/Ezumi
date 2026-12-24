@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>麻將助手</title>
+<meta name="description" content="台灣 16 張麻將：拍照認牌、出牌建議、吃碰判斷、算台。全部在手機裡計算，可離線使用。">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#06281f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="麻將助手">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="icon" href="icons/192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+@font-face{font-family:"Tile Kai";src:url(fonts/tile.woff2) format("woff2");font-weight:700}
+:root{color-scheme:dark;--felt:#0c4a3a;--deep:#083529;--rail:#06281f;--line:#2b6b58;--ink:#f6f3e8;--soft:#b9d3c6;--ivory:#fbf8ec;--tile:#22302b;--red:#e23a2e;--gold:#ffd25e}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:12px}
+body{margin:0;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;touch-action:manipulation;background:var(--felt);color:var(--ink);font:16px/1.55 "PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+h1{font-size:22px;font-weight:900;margin:0;line-height:1.1;flex:1}
+h2{font-size:19px;font-weight:900;margin:0;line-height:1.25}
+p{margin:0}
+button,input,select{font:inherit;color:inherit}
+button,.btn{min-height:44px;border:1px solid var(--line);background:var(--deep);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-align:center}
+button:hover,.btn:hover{border-color:var(--soft)}
+button:disabled,.btn.off{opacity:.45;cursor:default}
+:focus-visible,.btn:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+.main{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(12px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left));background:var(--rail)}
+.table{padding:16px 0 20px;background:var(--deep);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.soft{color:var(--soft);font-size:14px}
+.rack{display:flex;flex-wrap:wrap;gap:4px 2px;margin:14px 0 6px;align-items:flex-end;min-height:54px}
+.t{padding:0;border:0;min-height:0;background:none;border-radius:6px;display:block;line-height:0;position:relative}
+.t svg{width:100%;display:block;border-radius:12%/9%;background:var(--ivory);box-shadow:0 3px 0 #cdbf95,0 5px 0 #1f8a63,0 7px 7px #0006}
+.rack .t{width:calc((100% - 16px)/9);max-width:62px;margin-bottom:8px}
+.rack .t.last{margin-left:10px}
+.t.sel svg{outline:3px solid var(--gold)}
+.t.sel{transform:translateY(-6px)}
+.t.q::after{content:"?";position:absolute;top:-7px;right:-3px;width:20px;height:20px;border-radius:50%;background:var(--gold);color:#222;font:700 14px/20px sans-serif;text-align:center}
+.t.win::before{content:"胡";position:absolute;bottom:-3px;left:50%;translate:-50%;z-index:1;border-radius:5px;padding:0 6px;background:var(--red);color:#fff;font:700 13px/19px "PingFang TC","Microsoft JhengHei",sans-serif}
+.s{width:30px;flex:none;display:inline-block;vertical-align:middle;line-height:0}
+.s svg{width:100%;border-radius:4px;background:var(--ivory);box-shadow:0 2px 0 #cdbf95}
+.melds{display:flex;flex-wrap:wrap;gap:8px 14px}
+.melds button{padding:5px 8px;gap:2px}
+.melds button span:last-child{margin-left:6px;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.act{margin-top:12px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--rail);border-radius:12px;padding:4px}
+.seg button{border:0;background:none;padding:6px 12px}
+.seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--ivory);color:var(--tile);font-weight:700}
+.cam{background:var(--felt);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;display:grid;gap:10px}
+.cam .btn,.cam button.main{flex:1 1 130px}
+#shot{display:flex;gap:12px;align-items:center}
+#shot canvas{width:100%;max-height:260px;object-fit:contain;border-radius:8px;background:#0004}
+[hidden]{display:none!important}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;padding-top:20px;padding-bottom:calc(48px + env(safe-area-inset-bottom))}
+.pal{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:9px 4px;max-width:560px;margin-top:14px;padding-bottom:8px}
+.pal .t.none{opacity:.3}
+.pal .t b{position:absolute;right:-2px;top:-5px;min-width:18px;border-radius:9px;background:var(--rail);color:var(--ink);font:700 13px/18px sans-serif}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;font-size:17px}
+summary::before{content:"＋";margin-right:8px;color:var(--gold)}
+details[open]>summary::before{content:"－"}
+.hero{display:flex;gap:18px;align-items:center;margin:16px 0 18px}
+.hero .big{width:84px;flex:none}
+.hero strong{display:block;font-size:30px;line-height:1.15;font-weight:900}
+.opt{padding:12px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.opt .s{width:36px}
+.bar{height:8px;background:var(--rail);border-radius:4px}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--soft)}
+.opt:first-child .bar i{background:var(--gold)}
+.opt .list{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:6px 10px}
+.pair{display:inline-flex;align-items:center;gap:4px;font-size:14px}
+.pair .s{width:24px}
+.num{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.block{margin-top:26px}
+.f{display:grid;gap:14px;margin:16px 0}
+.f>div:not(.row,.two),.two>div{display:grid;gap:5px;align-content:start}
+.f .seg{justify-self:start}
+.f label,.lab{font-size:14px;color:var(--soft)}
+input[type=number],select{min-height:44px;background:var(--rail);border:1px solid var(--line);border-radius:10px;padding:6px 10px;width:100%;font-size:16px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.tog[aria-pressed=true]{background:var(--ivory);color:var(--tile);border-color:var(--ivory);font-weight:700}
+.tai{background:var(--ivory);color:var(--tile);border-radius:16px;padding:18px;margin-top:16px}
+.tai .sum{display:flex;align-items:baseline;gap:8px;font-weight:900;font-size:20px}
+.tai .sum b{font-size:64px;line-height:1;color:#c3261b;font-variant-numeric:tabular-nums}
+.tai button{display:flex;justify-content:space-between;width:100%;background:none;border:0;border-top:1px solid #d9d2b8;border-radius:0;padding:8px 2px;color:inherit}
+.tai button[aria-pressed=false]{text-decoration:line-through;opacity:.5}
+.tai .pay{display:flex;justify-content:space-between;gap:12px;font-weight:700;padding:6px 2px}
+.tai .soft{color:#5d6660}
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 26px;margin-top:12px}
+.rules label{display:grid;grid-template-columns:minmax(0,1fr) 74px;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);color:var(--ink);font-size:16px}
+.rules small{display:block;color:var(--soft);font-size:13px;line-height:1.35}
+.warn{color:var(--gold)}
+dialog{border:0;padding:0;background:#000;color:#fff;width:100%;height:100%;max-width:none;max-height:none}
+dialog[open]{display:flex;flex-direction:column}
+#view{position:relative;flex:1;overflow:hidden}
+#view video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#frame{position:absolute;border:3px solid var(--gold);border-radius:10px;box-shadow:0 0 0 2000px #0007}
+dialog .row{padding:14px 16px calc(14px + env(safe-area-inset-bottom));justify-content:center;background:var(--rail)}
+dialog p{padding:10px 16px 0;background:var(--rail);text-align:center}
+@media(min-width:760px){.rack .t{width:calc((100% - 44px)/17)}}
+@media(min-width:940px){.grid{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto 1fr;gap:20px 44px}#main{grid-area:1/2/3/3}.cam{grid-template-columns:auto minmax(0,1fr);align-items:center}.cam>#st,.cam>#shot{grid-column:1/-1}}
+@media(prefers-reduced-motion:no-preference){.t{transition:transform .12s}}
+</style>
+</head>
+<body>
+<header><h1>麻將助手</h1><span class="soft" id="off"></span></header>
+
+<section class="table"><div class="wrap">
+  <div class="top"><h2 id="count"></h2><span class="soft" id="sampleNote">目前是範例手牌，拍照或清空後換成你的牌</span></div>
+  <div class="rack" id="rack"></div>
+  <div class="melds" id="melds"></div>
+  <div class="row act" id="act"></div>
+  <div class="cam">
+    <div class="seg" id="scope" role="group" aria-label="拍攝範圍">
+      <button data-scope="mine">我的牌</button><button data-scope="table">桌面牌河</button>
+    </div>
+    <div class="row">
+      <button class="main" id="live">開相機</button>
+      <label class="btn" id="native"><input class="vh" type="file" id="snap" accept="image/*" capture="environment">系統相機</label>
+      <label class="btn" id="pick"><input class="vh" type="file" id="file" accept="image/*">選照片</label>
+    </div>
+    <div id="shot" hidden><canvas id="thumb" role="img" aria-label="剛才拍的照片與辨識到的牌"></canvas></div>
+    <p class="soft" id="st" role="status"></p>
+  </div>
+</div></section>
+
+<div class="wrap grid">
+  <section>
+    <details id="manual"><summary>手動點牌</summary>
+      <div class="seg" id="mode" role="group" aria-label="點牌加到哪裡"></div>
+      <p class="soft" id="modeNote" style="margin-top:8px"></p>
+      <div class="pal" id="pal"></div>
+    </details>
+  </section>
+  <section id="main">
+    <div class="seg" role="tablist" id="tabs">
+      <button role="tab" data-tab="play">出牌建議</button><button role="tab" data-tab="score">算台</button><button role="tab" data-tab="rules">台數規則</button>
+    </div>
+    <div id="pane" role="tabpanel"></div>
+  </section>
+  <section>
+    <div class="row">
+      <button id="undo">復原</button><button id="clear">清空這局</button><button id="demo">載入胡牌範例</button>
+    </div>
+    <div class="block" id="river"></div>
+    <p class="soft block" id="install" hidden>要像 App 一樣使用：在 Safari 按「分享」，選「加入主畫面」。開過一次之後，沒有網路也能用。</p>
+  </section>
+</div>
+
+<dialog id="cam" aria-label="相機">
+  <div id="view"><video id="vid" playsinline muted></video><div id="frame"></div></div>
+  <p id="camNote"></p>
+  <div class="row"><button id="camX">取消</button><button class="main" id="camGo">拍下並辨識</button></div>
+</dialog>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
+<script src="ort/ort.wasm.min.js"></script>
+<script src="engine.js"></script>
+<script src="recog.js"></script>
+<script>
+{
+const E = Engine, $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+/* ---------- 牌面 ---------- */
+const BLUE = '#1c3f7a', RED = '#c3261b', GREEN = '#12724a';
+const ch = (s, x, y, size, fill) => `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" text-anchor="middle" dominant-baseline="central" font-weight="700" font-family="'Tile Kai',serif">${s}</text>`;
+const PIN = { 2: [[30, 22], [30, 58]], 3: [[15, 17], [30, 40], [45, 63]], 4: [[18, 22], [42, 22], [18, 58], [42, 58]], 5: [[16, 18], [44, 18], [30, 40], [16, 62], [44, 62]], 6: [[18, 17], [42, 17], [18, 43], [42, 43], [18, 64], [42, 64]], 7: [[13, 13], [30, 20], [47, 27], [18, 47], [42, 47], [18, 66], [42, 66]], 8: [[18, 13], [42, 13], [18, 31], [42, 31], [18, 49], [42, 49], [18, 67], [42, 67]], 9: [[13, 15], [30, 15], [47, 15], [13, 40], [30, 40], [47, 40], [13, 65], [30, 65], [47, 65]] };
+const SOU = { ...PIN, 3: [[30, 21], [17, 58], [43, 58]], 6: [[13, 22], [30, 22], [47, 22], [13, 58], [30, 58], [47, 58]], 7: [[30, 14], [13, 40], [30, 40], [47, 40], [13, 65], [30, 65], [47, 65]], 8: [[9, 22], [23, 22], [37, 22], [51, 22], [9, 58], [23, 58], [37, 58], [51, 58]] };
+function face(t) {
+  const n = t % 9 + 1;
+  if (t < 9) return ch('一二三四五六七八九'[n - 1], 30, 23, 32, BLUE) + ch('萬', 30, 57, 34, RED);
+  if (t < 18) {
+    if (n === 1) return `<circle cx="30" cy="40" r="22" fill="${GREEN}"/><circle cx="30" cy="40" r="17" fill="#fbf8ec"/><circle cx="30" cy="40" r="13" fill="${RED}"/><circle cx="30" cy="40" r="5" fill="#fbf8ec"/>`;
+    const r = n === 2 ? 14 : n < 6 ? 10.5 : n === 6 ? 10 : 8.2;
+    return PIN[n].map(([x, y], i) => {
+      const f = (n === 5 || n === 3) && y === 40 ? RED : n === 6 && i > 1 || n === 7 && i > 2 ? RED : n === 9 && y === 40 ? RED : i % 2 ? GREEN : BLUE;
+      return `<circle cx="${x}" cy="${y}" r="${r}" fill="${f}"/><circle cx="${x}" cy="${y}" r="${r * .62}" fill="#fbf8ec"/><circle cx="${x}" cy="${y}" r="${r * .32}" fill="${f}"/>`;
+    }).join('');
+  }
+  if (t < 27) {
+    if (n === 1) return `<path d="M31 44C20 52 14 62 12 73c9-3 17-9 22-18z" fill="${GREEN}"/><path d="M34 46c-6 9-8 18-7 28 7-5 12-13 14-23z" fill="${BLUE}"/><path d="M22 30c8-6 22-4 25 8 2 10-8 18-18 15-9-3-13-16-7-23z" fill="${GREEN}"/><circle cx="25" cy="19" r="9" fill="${RED}"/><path d="M17 17 6 22l11 3z" fill="#d8961c"/><circle cx="23" cy="17" r="2" fill="#fff"/><path d="M27 11c1-5 5-7 8-7-1 4-2 6-5 9z" fill="${RED}"/><path d="M31 36c6-2 11 0 13 5-5 3-11 2-13-5z" fill="#fbf8ec"/>`;
+    const h = n < 4 ? 14 : n < 7 ? 13 : n === 8 ? 14 : 10;
+    return SOU[n].map(([x, y]) => {
+      const f = n === 5 && y === 40 || n === 7 && y === 14 || n === 9 && x === 30 ? RED : n === 2 || n === 4 || n === 6 ? (y > 40 ? BLUE : GREEN) : GREEN;
+      const tilt = n === 8 && x > 9 && x < 51 ? (x < 30 ? 1 : -1) * (y < 40 ? 22 : -22) : 0;
+      return `<g fill="${f}" transform="rotate(${tilt} ${x} ${y})"><rect x="${x - 3}" y="${y - h}" width="6" height="${2 * h}" rx="3"/><rect x="${x - 4.6}" y="${y - h}" width="9.2" height="4" rx="2"/><rect x="${x - 4.6}" y="${y - 2}" width="9.2" height="4" rx="2"/><rect x="${x - 4.6}" y="${y + h - 4}" width="9.2" height="4" rx="2"/></g>`;
+    }).join('');
+  }
+  if (t < 34) return t === 33 ? `<rect x="11" y="14" width="38" height="52" rx="3" fill="none" stroke="${BLUE}" stroke-width="4"/><rect x="18" y="21" width="24" height="38" rx="2" fill="none" stroke="${BLUE}" stroke-width="1.6"/>` : ch(E.HON[t - 27], 30, 41, 48, t === 31 ? RED : t === 32 ? GREEN : BLUE);
+  const f = t - 34;
+  return ch(E.FLO[f], 34, 48, 40, f < 4 ? RED : BLUE) + `<text x="12" y="17" font-size="17" font-weight="700" fill="${GREEN}" text-anchor="middle" font-family="sans-serif">${f % 4 + 1}</text>`;
+}
+$('defs').innerHTML = Array.from({ length: 42 }, (_, t) => `<symbol id="t${t}" viewBox="0 0 60 80">${face(t)}</symbol>`).join('');
+const nm = t => t < 34 ? E.name(t) : E.FLO[t - 34];
+const pic = t => `<svg viewBox="0 0 60 80" aria-hidden="true"><use href="#t${t}"/></svg>`;
+const mini = t => `<span class="s" role="img" aria-label="${nm(t)}">${pic(t)}</span>`;
+
+/* ---------- 狀態 ---------- */
+const zero = () => Array(34).fill(0);
+const code = s => { const c = zero(); for (const g of s.split(' ')) for (const d of g.slice(0, -1)) c['mps'.indexOf(g.at(-1)) * 9 + +d - 1]++; return c; };
+const fresh = () => ({ c: zero(), melds: [], fl: Array(8).fill(false), seen: zero(), last: null, win: null, unsure: [], skip: {}, sample: false });
+const ctx0 = { self: false, round: 0, seat: 0, dealer: 'none', streak: 0, last: false, kongDraw: false, robKong: false, special: '', seeAll: false, ligu: false, tai: {} };
+let S = { g: fresh(), x: { ...ctx0 }, base: 100, unit: 20, tab: 'play', mode: 'hand', scope: 'mine', left: true, claim: null, open: matchMedia('(min-width:940px)').matches };
+S.g.c = code('234m 56m 345p 77p 234s 67s 9s'); S.g.c[27]++; S.g.last = 27; S.g.sample = true;
+let undo = [], sel = null, msel = null, all = false;
+const KEY = 'mahjong-helper-1';
+try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && o.g && o.g.c.length === 34) S = { ...S, ...o, x: { ...ctx0, ...o.x }, g: { ...fresh(), ...o.g } }; } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+const change = f => { undo.push(JSON.stringify(S.g)); if (undo.length > 60) undo.shift(); f(S.g); S.g.sample = false; sel = msel = null; draw(); };
+const count = () => E.total(S.g.c, S.g.melds);
+const usedOf = t => 4 - S.g.c[t] - S.g.seen[t] - S.g.melds.reduce((a, m) => a + E.meldTiles(m).filter(x => x === t).length, 0);
+const say = (s, warn) => { $('st').textContent = s; $('st').className = warn ? 'warn' : 'soft'; };
+const payoff = melds => (c, t) => {
+  const d = c.slice(); d[t]++;
+  const x = { ...S.x, self: false, last: false, kongDraw: false, robKong: false, special: '', skip: {} };
+  const r = E.score({ c: d, melds, flowers: S.g.fl, win: t }, x), tai = r && r.ok ? r.total : 0;
+  return { tai, pay: S.base + S.unit * tai };
+};
+
+/* ---------- 手牌 ---------- */
+const MODES = { hand: ['手牌', '點一張就是摸進一張'], chi: ['吃', '點順子裡最小的那張'], pon: ['碰', '點碰的牌'], kong: ['明槓', '點槓的牌'], akong: ['暗槓', '點槓的牌'], seen: ['牌河', '別人打出或吃碰亮出來的牌，用來算剩幾張'] };
+function drawHand() {
+  const g = S.g, n = count(), tiles = [];
+  g.c.forEach((k, t) => { for (let i = 0; i < k; i++) tiles.push(t); });
+  const li = g.last !== null && n === 17 ? tiles.lastIndexOf(g.last) : -1;
+  if (li >= 0) tiles.push(tiles.splice(li, 1)[0]);
+  const qs = g.unsure.slice();
+  $('rack').innerHTML = tiles.map((t, i) => {
+    const q = qs.indexOf(t); if (q >= 0) qs.splice(q, 1);
+    const w = S.tab === 'score' && g.win === t && tiles.lastIndexOf(t) === i;
+    return `<button class="t${li >= 0 && i === tiles.length - 1 ? ' last' : ''}${sel === i ? ' sel' : ''}${q >= 0 ? ' q' : ''}${w ? ' win' : ''}" data-i="${i}" data-t="${t}" aria-label="${nm(t)}${q >= 0 ? '，請核對' : ''}" aria-pressed="${sel === i}">${pic(t)}</button>`;
+  }).join('') || '<p class="soft">還沒有牌。拍一張手牌的照片，或在下方手動點牌。</p>';
+  $('melds').innerHTML = g.melds.map((m, i) => `<button data-meld="${i}" aria-pressed="${msel === i}" aria-label="${MODES[m.k][0]} ${E.meldTiles(m).map(nm).join('')}">${E.meldTiles(m).map(mini).join('')}<span>${MODES[m.k][0]}</span></button>`).join('')
+    + g.fl.map((f, i) => f ? `<button data-fl="${i}" aria-label="移除花牌${E.FLO[i]}">${mini(34 + i)}<span>花 ×</span></button>` : '').join('');
+  $('count').textContent = n === 17 ? '17 張，輪到你打牌' : n === 16 ? '16 張，等別人出牌' : n < 16 ? `目前 ${n} 張，還差 ${16 - n} 張` : `目前 ${n} 張，多了 ${n - 17} 張`;
+  $('sampleNote').hidden = !g.sample;
+  const st = sel === null ? null : tiles[sel];
+  $('act').innerHTML = msel !== null && g.melds[msel] ? `<button data-back="${msel}">放回手牌</button><button data-drop="${msel}">刪除這組</button>` : st == null ? (tiles.length ? '<span class="soft">點一張牌可以打出、更換或設為胡的牌</span>' : '')
+    : `<button class="main" data-do="out" data-t="${st}">打出 ${nm(st)}</button><button data-do="swap" data-t="${st}">更換</button><button data-do="del" data-t="${st}">刪除</button><button data-do="win" data-t="${st}">設為胡的牌</button>`;
+}
+let swap = null;
+function drawPal() {
+  $('manual').open = S.open;
+  $('mode').innerHTML = Object.entries(MODES).map(([k, v]) => `<button data-mode="${k}" aria-pressed="${S.mode === k && swap === null}">${v[0]}</button>`).join('');
+  $('modeNote').textContent = swap !== null ? `選一張牌來取代 ${nm(swap)}` : MODES[S.mode][1] + '。數字是還沒看到的張數';
+  $('pal').innerHTML = Array.from({ length: 42 }, (_, t) => {
+    const left = t < 34 ? Math.max(0, usedOf(t)) : S.g.fl[t - 34] ? 0 : 1;
+    const gap = t === 34 ? 'style="grid-column-start:1"' : '';
+    return `<button class="t${left ? '' : ' none'}" ${gap} data-add="${t}" aria-label="${nm(t)}，剩 ${left} 張">${pic(t)}${t < 34 ? `<b>${left}</b>` : ''}</button>`;
+  }).join('');
+  const seen = S.g.seen.reduce((a, b) => a + b, 0);
+  $('river').innerHTML = `<h2>桌面已看到 ${seen} 張</h2>` + (seen ? `<div class="row" style="margin-top:10px">${S.g.seen.map((n, t) => n ? `<button data-un="${t}" style="padding:4px 10px" aria-label="牌河移除一張${nm(t)}">${mini(t)} ×${n}</button>` : '').join('')}</div><p class="soft" style="margin-top:8px">點一下可減少一張</p>` : '<p class="soft">拍桌面牌河後，剩餘張數會更準。</p>');
+}
+function add(t) {
+  const g = S.g;
+  if (t >= 34) { if (swap === null) change(g => { g.fl[t - 34] = !g.fl[t - 34]; }); return; }
+  if (swap !== null) {
+    const o = swap;
+    if (t !== o && usedOf(t) < 1) return say(`${nm(t)} 已經有四張了`, true);
+    swap = null;
+    return change(g => { g.c[o]--; g.c[t]++; const i = g.unsure.indexOf(o); if (i >= 0) g.unsure.splice(i, 1); if (g.last === o) g.last = t; if (g.win === o) g.win = t; });
+  }
+  const need = S.mode === 'chi' ? [t, t + 1, t + 2] : Array({ pon: 3, kong: 4, akong: 4 }[S.mode] || 1).fill(t);
+  if (S.mode === 'chi' && (t > 26 || t % 9 > 6)) return say('吃牌請點順子裡最小的那張（一到七）', true);
+  if (need.some(x => usedOf(x) < need.filter(y => y === x).length)) return say(`${nm(t)} 剩下的張數不夠`, true);
+  if (S.mode === 'seen') return change(g => { g.seen[t]++; });
+  const room = S.mode === 'hand' ? 1 : 3;
+  if (count() + room > 17) return say('已經 17 張了，先打出或刪除一張', true);
+  change(g => { if (S.mode === 'hand') { g.c[t]++; g.last = t; g.win = null; g.skip = {}; } else g.melds.push({ k: S.mode, t }); });
+}
+
+/* ---------- 出牌建議 ---------- */
+const readyText = n => n === 1 ? '聽牌' : n === 2 ? '一進聽' : `${'零一二三四五六七八九十'[n - 1] || n - 1}進聽`;
+const accList = r => r.list.map(a => `<span class="pair">${mini(a.t)}${a.n} 張${a.tai !== undefined ? `・${a.tai} 台` : ''}</span>`).join('');
+function play() {
+  const g = S.g, n = count(), sets = 5 - g.melds.length, opt = { ligu: S.x.ligu };
+  if (n !== 16 && n !== 17) return `<div class="hero"><div><strong>${n < 16 ? `再補 ${16 - n} 張就能分析` : '張數不對'}</strong><p class="soft">手牌加吃碰要剛好 16 張（等牌）或 17 張（要打牌）。槓算 3 張，花牌不算。</p></div></div>`;
+  let h = '';
+  if (n === 17) {
+    if (E.need(g.c, zero().map(() => 4), sets, opt) === 0) return `<div class="hero"><div><strong>胡了！</strong><p>這副牌已經完成。</p><button class="main" data-tab="score" style="margin-top:10px">去算台</button></div></div>`;
+    const D = E.discards(g.c, g.melds, g.seen, opt, payoff(g.melds)), b = D[0], max = Math.max(1, ...D.filter(d => d.need === b.need).map(d => d.count));
+    const why = b.need === 1 ? `打出後聽牌，等 ${b.list.map(a => nm(a.t)).join('、')}，還有 ${b.count} 張` : `打出後${readyText(b.need)}，有 ${b.count} 張牌能再進一步${b.wait ? `，進張後平均聽 ${b.wait.toFixed(1)} 張` : ''}`;
+    h = `<div class="hero"><span class="t big">${pic(b.t)}</span><div><strong>打 ${nm(b.t)}</strong><p>${why}</p></div></div>`;
+    const show = all ? D : D.filter(d => d.need === b.need).slice(0, 5);
+    h += `<div>${show.map(d => `<div class="opt">${mini(d.t)}<div class="bar"><i style="width:${d.need === b.need ? d.count / max * 100 : 0}%"></i></div><span class="num">${readyText(d.need)}${d.need === b.need ? ` ${d.count} 張` : ''}</span><div class="list">${accList(d)}</div></div>`).join('')}</div>`;
+    if (D.length > show.length || all) h += `<button data-all="1" style="margin-top:10px">${all ? '只看最好的' : `看全部 ${D.length} 種打法`}</button>`;
+    h += `<p class="soft" style="margin-top:12px">${b.need === 1 ? '聽牌時依「剩餘張數 × 胡牌金額」排序。' : '依進張機會排序。'}這裡只算牌效率，不判斷會不會放槍。</p>`;
+  } else {
+    const r = E.accepts(g.c.slice(), E.remain(g.c, g.melds, g.seen), sets, opt);
+    if (r.need === 1) r.list.forEach(a => { a.tai = payoff(g.melds)(g.c, a.t).tai; });
+    h = `<div class="hero"><div><strong>${r.need === 1 ? `聽牌，還有 ${r.count} 張` : `${readyText(r.need)}，${r.count} 張可進`}</strong><div class="row" style="margin-top:10px">${accList(r)}</div></div></div>
+    <h2>別人打出這張，要吃碰嗎？</h2>
+    <div class="row" style="margin:10px 0"><div class="seg"><button data-left="1" aria-pressed="${S.left}">上家打的</button><button data-left="" aria-pressed="${!S.left}">對家或下家</button></div></div>
+    <div class="pal">${Array.from({ length: 34 }, (_, t) => `<button class="t${S.claim === t ? ' sel' : ''}${usedOf(t) > 0 ? '' : ' none'}" data-claim="${t}" aria-label="${nm(t)}">${pic(t)}</button>`).join('')}</div>`;
+    if (S.claim !== null) {
+      const { options, pick } = E.claims(g.c, g.melds, g.seen, S.claim, S.left, opt, payoff(g.melds));
+      const word = o => ({ win: '胡', pon: '碰', kong: '槓', pass: '不要叫' }[o.k] || `吃 ${[0, 1, 2].map(i => nm(o.low + i)).join('')}`);
+      const info = o => o.k === 'win' ? `胡牌，約 ${payoff(g.melds)(g.c, S.claim).tai} 台` : `${o.need === 1 ? `聽牌，等 ${o.list.map(a => nm(a.t)).join('、')}，還有 ${o.count} 張` : `${readyText(o.need)}，${o.count} 張可進`}${o.cut !== undefined ? `，接著打 ${nm(o.cut)}` : ''}`;
+      const closed = g.melds.every(m => m.k === 'akong');
+      h += `<div class="hero"><span class="t big">${pic(S.claim)}</span><div><strong>${word(pick)}</strong><p>${info(pick)}${closed && !['win', 'pass'].includes(pick.k) ? '。會失去門清' : ''}</p></div></div>`
+        + options.filter(o => o !== pick).map(o => `<div class="opt" style="grid-template-columns:minmax(0,1fr)"><span><b>${word(o)}</b>　${info(o)}</span></div>`).join('')
+        + `<button data-seen="${S.claim}" style="margin-top:10px">沒有叫牌，記到牌河</button>`;
+    }
+  }
+  const now = E.need(g.c, E.limits(g.c, E.remain(g.c, g.melds, g.seen)), sets), R = E.routes(g.c, g.melds, g.seen).filter(r => r.need <= now + 2 && r.need < 7).sort((a, b) => a.need - b.need).slice(0, 3);
+  if (R.length) h += `<div class="block"><h2>可以考慮做大牌</h2>${R.map(r => `<div class="opt" style="grid-template-columns:minmax(0,1fr) auto"><span><b>${r.label}</b>　${S.x.tai[r.id] ?? E.RULES.find(q => q.id === r.id).tai} 台</span><span class="num">還差 ${r.need} 張</span></div>`).join('')}<p class="soft" style="margin-top:6px">一般胡法還差 ${now} 張</p></div>`;
+  return h;
+}
+
+/* ---------- 算台 ---------- */
+const seg = (key, opts, val) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-set="${key}" data-v="${v}" aria-pressed="${String(val) === String(v)}">${l}</button>`).join('')}</div>`;
+function scorePane() {
+  const g = S.g, x = S.x;
+  if (g.win === null || !g.c[g.win]) {
+    // 沒指定就用最後摸的那張，否則取第一張
+    g.win = g.last !== null && g.c[g.last] ? g.last : g.c.findIndex(Boolean);
+    if (g.win < 0) g.win = null;
+    drawHand();
+  }
+  const W = [0, 1, 2, 3].map(i => [i, E.HON[i]]);
+  const f = `<div class="f">
+    <div><span class="lab">怎麼胡的</span>${seg('self', [['', '胡別人的牌'], ['1', '自摸']], x.self ? '1' : '')}</div>
+    <div class="two"><div><span class="lab">圈風</span>${seg('round', W, x.round)}</div><div><span class="lab">門風</span>${seg('seat', W, x.seat)}</div></div>
+    <div><span class="lab">莊家</span>${seg('dealer', x.self ? [['none', '我是閒家'], ['me', '我是莊家']] : [['none', '與莊家無關'], ['me', '我是莊家'], ['loser', '莊家放槍']], x.self && x.dealer === 'loser' ? 'none' : x.dealer)}</div>
+    <div class="row">${[['last', x.self ? '海底撈月' : '河底撈魚'], x.self ? ['kongDraw', '槓上開花'] : ['robKong', '搶槓']].map(([k, l]) => `<button class="tog" data-tog="${k}" aria-pressed="${!!x[k]}">${l}</button>`).join('')}</div>
+    <div class="two">
+      <div><label for="special">特殊情況</label><select id="special" data-x="special">${[['', '無'], ['heaven', '天胡'], ['earth', '地胡'], ['human', '人胡'], ['skyReady', '天聽'], ['earthReady', '地聽'], ['flower7', '七搶一']].map(([v, l]) => `<option value="${v}"${x.special === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label for="streak">連莊次數</label><input type="number" id="streak" data-x="streak" min="0" max="30" value="${x.streak}"></div>
+      <div><label for="base">底</label><input type="number" id="base" data-top="base" min="0" value="${S.base}"></div>
+      <div><label for="unit">每台</label><input type="number" id="unit" data-top="unit" min="0" value="${S.unit}"></div>
+    </div></div>`;
+  return `<div id="tai">${taiCard()}</div>${f}`;
+}
+function taiCard() {
+  const g = S.g, x = { ...S.x, skip: g.skip };
+  if (x.self && x.dealer === 'loser') x.dealer = 'none';
+  const r = g.win === null && x.special !== 'flower7' && !g.fl.every(Boolean) ? { ok: false } : E.score({ c: g.c, melds: g.melds, flowers: g.fl, win: g.win ?? 0 }, x);
+  if (!r || !r.ok) {
+    const n = count(), d = n === 17 || n === 16 ? E.need(g.c, zero().map(() => 4), 5 - g.melds.length, { ligu: x.ligu }) : 0;
+    return `<div class="tai"><div class="sum">還沒胡</div><p class="soft">${d ? `這副牌還差 ${d} 張。${n === 16 && d === 1 ? '把胡的那張加進手牌就會算台。' : ''}` : `胡牌要 17 張，目前 ${n} 張。`}</p></div>`;
+  }
+  return `<div class="tai"><div class="sum"><b>${r.total}</b>台</div>
+    <p class="soft" style="margin:6px 0 10px">胡的牌是 ${g.win === null ? '花牌' : nm(g.win)}。點上方手牌可改，點下列項目可不計。</p>
+    ${r.lines.map(l => `<button data-skip="${l.id}" aria-pressed="${!l.off}"><span>${esc(l.name)}</span><span class="num">${l.tai} 台</span></button>`).join('') || '<p>沒有台，只收底。</p>'}
+    <div style="border-top:2px solid var(--tile);margin-top:6px;padding-top:8px">${E.payments(r, x, S.base, S.unit).map(p => `<div class="pay"><span>${p.who}${p.dealer ? `（含莊家 ${p.dealer} 台）` : ''}</span><span class="num">${p.pay.toLocaleString()} 元</span></div>`).join('')}</div></div>`;
+}
+function rulesPane() {
+  return `<p class="soft" style="margin-top:14px">每個牌局的台數不同，請改成你們說好的規則。填 0 就不計。</p>
+  <div class="row" style="margin-top:12px"><button class="tog" data-tog="seeAll" aria-pressed="${S.x.seeAll}">見花見字</button><button class="tog" data-tog="ligu" aria-pressed="${S.x.ligu}">可胡嚦咕嚦咕</button><button data-reset="1">恢復預設台數</button></div>
+  <p class="soft" style="margin-top:6px">見花見字：每張花、每刻風牌都計台，不管是不是自己的門風。</p>
+  <div class="rules">${E.RULES.map(r => `<label for="r-${r.id}"><span>${r.name}${r.note ? `<small>${r.note}</small>` : ''}</span><input type="number" id="r-${r.id}" data-rule="${r.id}" min="0" max="99" value="${S.x.tai[r.id] ?? r.tai}"></label>`).join('')}</div>`;
+}
+function drawPane() {
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === S.tab));
+  $('pane').innerHTML = S.tab === 'play' ? play() : S.tab === 'score' ? scorePane() : rulesPane();
+}
+function draw() {
+  drawHand(); drawPal(); drawPane();
+  $('undo').disabled = !undo.length;
+  document.querySelectorAll('#scope button').forEach(b => b.setAttribute('aria-pressed', b.dataset.scope === S.scope));
+  save();
+}
+
+/* ---------- 操作 ---------- */
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.i !== undefined) { sel = sel === +d.i ? null : +d.i; swap = msel = null; if (S.tab === 'score') { S.g.win = +d.t; S.g.skip = {}; } return draw(); }
+  if (d.do) {
+    const t = +d.t;
+    if (d.do === 'swap') { swap = t; S.open = true; draw(); $('manual').scrollIntoView({ block: 'nearest' }); return; }
+    if (d.do === 'win') { S.g.win = t; S.g.skip = {}; S.tab = 'score'; sel = null; return draw(); }
+    S.claim = null;
+    return change(g => { g.c[t]--; const i = g.unsure.indexOf(t); if (i >= 0) g.unsure.splice(i, 1); if (d.do === 'out') g.seen[t]++; g.last = null; g.win = null; });
+  }
+  if (d.meld !== undefined) { msel = msel === +d.meld ? null : +d.meld; sel = null; return draw(); }
+  if (d.back !== undefined) return change(g => { E.meldTiles(g.melds.splice(+d.back, 1)[0]).forEach(t => g.c[t]++); });
+  if (d.drop !== undefined) return change(g => { g.melds.splice(+d.drop, 1); });
+  if (d.fl !== undefined) return change(g => { g.fl[+d.fl] = false; });
+  if (d.mode) { S.mode = d.mode; swap = null; return draw(); }
+  if (d.add !== undefined) return add(+d.add);
+  if (d.un !== undefined) return change(g => { g.seen[+d.un]--; });
+  if (d.tab) { S.tab = d.tab; return draw(); }
+  if (d.scope) { S.scope = d.scope; say(S.scope === 'mine' ? MINE : TABLE); return draw(); }
+  if (d.all) { all = !all; return drawPane(); }
+  if (d.left !== undefined) { S.left = !!d.left; return draw(); }
+  if (d.claim !== undefined) { S.claim = +d.claim; return draw(); }
+  if (d.seen !== undefined) { S.claim = null; if (usedOf(+d.seen) > 0) change(g => { g.seen[+d.seen]++; }); else draw(); return; }
+  if (d.set) { S.x[d.set] = d.set === 'self' ? !!d.v : d.set === 'dealer' ? d.v : +d.v; return draw(); }
+  if (d.tog) { S.x[d.tog] = !S.x[d.tog]; return draw(); }
+  if (d.skip) { S.g.skip[d.skip] = !S.g.skip[d.skip]; return draw(); }
+  if (d.reset) { S.x.tai = {}; return draw(); }
+});
+document.addEventListener('input', e => {
+  const d = e.target.dataset, v = Math.max(0, Math.floor(+e.target.value) || 0);
+  if (d.rule) S.x.tai[d.rule] = v; else if (d.top) S[d.top] = v; else if (d.x === 'streak') S.x.streak = v; else if (d.x === 'special') S.x.special = e.target.value; else return;
+  if ($('tai')) $('tai').innerHTML = taiCard();
+  save();
+});
+$('manual').addEventListener('toggle', () => { S.open = $('manual').open; save(); });
+$('undo').onclick = () => { if (undo.length) { S.g = JSON.parse(undo.pop()); sel = swap = null; draw(); } };
+$('clear').onclick = () => { S.claim = null; change(g => Object.assign(g, fresh())); };
+$('demo').onclick = () => { S.tab = 'score'; undo.push(JSON.stringify(S.g)); S.g = { ...fresh(), c: code('123m 456m 77m 99m 9m'.replace('99m 9m', '999m')), melds: [{ k: 'pon', t: 31 }, { k: 'pon', t: 27 }], last: 5, win: 5, sample: true }; sel = null; draw(); };
+
+/* ---------- 拍照與辨識（全部在本機） ---------- */
+const MINE = '把整排牌放滿畫面、避免反光。吃碰和花牌可以一起拍，和手牌隔開一點。', TABLE = '從上方拍牌河與別人亮出的牌，避開你自己的牌。每拍一次會取代上次的紀錄。';
+$('native').hidden = !matchMedia('(pointer:coarse)').matches;
+let ready = false;
+const setReady = on => { ready = on; for (const id of ['live', 'snap', 'file']) $(id).disabled = !on; for (const id of ['native', 'pick']) $(id).classList.toggle('off', !on); };
+setReady(false); say('正在載入辨識模型…');
+Recog.load().then(() => { setReady(true); say(S.scope === 'mine' ? MINE : TABLE); }, () => say('辨識模型沒有載入。請連上網路重新開啟一次，或先用手動點牌。', true));
+
+function grab(src, w, h, crop) {
+  const [sx, sy, sw, sh] = crop || [0, 0, w, h], k = Math.min(1, 2600 / Math.max(sw, sh)), c = document.createElement('canvas');
+  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+async function fromFile(input) {
+  const f = input.files[0]; input.value = '';
+  if (!f || !ready) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  let c = null;
+  try { im.src = url; await im.decode(); c = grab(im, im.naturalWidth, im.naturalHeight); } catch { say('這張照片打不開，請改用 JPG 或 PNG。', true); }
+  URL.revokeObjectURL(url);
+  if (c) await recognise(c);
+}
+$('snap').onchange = e => fromFile(e.target);
+$('file').onchange = e => fromFile(e.target);
+
+// 把照片和辨識結果畫在一起，方便核對
+function preview(src, boxes) {
+  const c = $('thumb'); let x0 = 0, y0 = 0, x1 = src.width, y1 = src.height;
+  if (boxes.length) { const m = Math.max(...boxes.map(b => b.l)); x0 = Math.max(0, Math.min(...boxes.map(b => b.x)) - m); y0 = Math.max(0, Math.min(...boxes.map(b => b.y)) - m); x1 = Math.min(x1, Math.max(...boxes.map(b => b.x)) + m); y1 = Math.min(y1, Math.max(...boxes.map(b => b.y)) + m); }
+  const k = Math.min(1, 1200 / (x1 - x0)); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
+  const x = c.getContext('2d'); x.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+  for (const b of boxes) {
+    x.save(); x.translate((b.x - x0) * k, (b.y - y0) * k); x.rotate(b.a - Math.PI / 2);
+    x.lineWidth = Math.max(2, b.w * k * .05); x.strokeStyle = b.p < SURE ? '#ffd25e' : '#2fe08d'; x.strokeRect(-b.w * k / 2, -b.l * k / 2, b.w * k, b.l * k); x.restore();
+    const z = Math.max(11, b.w * k * .3); x.font = `700 ${z}px "PingFang TC","Microsoft JhengHei",sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const px = (b.x - x0) * k, py = (b.y - y0) * k + b.l * k * .32, w = x.measureText(nm(b.t)).width + z * .4;
+    x.fillStyle = '#06281fdd'; x.fillRect(px - w / 2, py - z * .65, w, z * 1.3); x.fillStyle = b.p < SURE ? '#ffd25e' : '#fff'; x.fillText(nm(b.t), px, py);
+  }
+  $('shot').hidden = false;
+}
+const SURE = .6;
+async function recognise(src) {
+  const scope = S.scope;
+  setReady(false); preview(src, []); say('辨識中…');
+  await new Promise(r => setTimeout(r, 30));
+  try { const b = await Recog.run(src); preview(src, b); (scope === 'mine' ? applyMine : applyTable)(b); }
+  catch (e) { console.error(e); say('這次沒有辨識成功，請再拍一張。', true); }
+  setReady(true);
+}
+// 一堆三或四張若能組成吃、碰、槓就回傳它
+function asMeld(l) {
+  const t = l.map(b => b.t).sort((a, b) => a - b), a = t[0];
+  if (t.every(q => q === a)) return t.length === 3 ? { k: 'pon', t: a } : t.length === 4 ? { k: 'kong', t: a } : null;
+  return t.length === 3 && a < 27 && a % 9 <= 6 && t[1] === a + 1 && t[2] === a + 2 ? { k: 'chi', t: a } : null;
+}
+function applyMine(boxes) {
+  const g = fresh(), over = new Set(), used = zero(), G = Recog.groups(boxes.filter(b => b.t < 34));
+  boxes.forEach(b => { if (b.t >= 34) g.fl[b.t - 34] = true; });
+  // 手牌張數除以 3 一定有餘數，用它分辨哪一堆是手牌
+  const main = G.find(l => l.length % 3 && !asMeld(l)) || G.find(l => l.length % 3) || G[0], hand = [];
+  for (const l of G) {
+    const parts = []; if (l !== main && l.length % 3 === 0) for (let i = 0; i < l.length; i += 3) parts.push(l.slice(i, i + 3)); else parts.push(l);
+    const ms = l === main ? [null] : parts.map(asMeld);
+    if (!ms.every(Boolean) || g.melds.length + ms.length > 5) { hand.push(...l); continue; }
+    for (const m of ms) { const ts = E.meldTiles(m); if (ts.some(q => used[q] + ts.filter(z => z === q).length > 4)) { over.add(m.t); continue; } ts.forEach(q => used[q]++); g.melds.push(m); }
+  }
+  for (const b of hand) { if (used[b.t] >= 4) { over.add(b.t); continue; } used[b.t]++; g.c[b.t]++; g.last = b.t; if (b.p < SURE) g.unsure.push(b.t); }
+  const n = E.total(g.c, g.melds);
+  if (!n && !g.fl.some(Boolean)) return say('照片裡沒有找到麻將牌，請靠近一點再拍。', true);
+  S.claim = null;
+  change(s => Object.assign(s, g, { seen: s.sample ? zero() : s.seen }));
+  const bad = n !== 16 && n !== 17;
+  say(`認出 ${n} 張${g.melds.length ? `，其中吃碰 ${g.melds.length} 組（分錯可點它放回手牌）` : ''}${bad ? '。應該是 16 或 17 張，請對照照片補上或刪除' : ''}${over.size ? `。${[...over].map(nm).join('、')} 超過四張，請核對` : ''}${g.unsure.length ? '。有「?」的牌請核對' : bad ? '' : '。請對照照片確認'}。`, bad || over.size || g.unsure.length);
+}
+function applyTable(boxes) {
+  const seen = zero(), g = S.g, own = g.sample ? zero() : g.c.slice();
+  if (!g.sample) g.melds.forEach(m => E.meldTiles(m).forEach(t => own[t]++));
+  let n = 0, over = 0, low = 0;
+  for (const b of boxes) { if (b.t > 33) continue; if (seen[b.t] + own[b.t] >= 4) { over++; continue; } seen[b.t]++; n++; if (b.p < SURE) low++; }
+  if (!n) return say('桌面上沒有認出打出的牌，請靠近一點再拍。', true);
+  const wasSample = g.sample;
+  change(s => { s.seen = seen; });
+  S.g.sample = wasSample; drawHand(); save();
+  say(`桌面認出 ${n} 張${low ? `，其中 ${low} 張不太確定（黃框）` : ''}${over ? `。有 ${over} 張和你的手牌加起來超過四張，已略過，請核對` : ''}。`, low || over);
+}
+
+/* 即時相機 */
+let stream = null;
+const closeCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; $('vid').srcObject = null; if ($('cam').open) $('cam').close(); };
+function frame() {
+  // 取景框：手牌用寬扁框，桌面用整個畫面
+  const v = $('vid'), box = $('view').getBoundingClientRect(), k = Math.min(box.width / v.videoWidth, box.height / v.videoHeight) || 1;
+  const w = v.videoWidth * k, h = v.videoHeight * k, fw = w * .96, fh = S.scope === 'mine' ? Math.min(h * .9, fw * .42) : h * .96;
+  const x = (box.width - fw) / 2, y = (box.height - fh) / 2;
+  Object.assign($('frame').style, { left: x + 'px', top: y + 'px', width: fw + 'px', height: fh + 'px' });
+  return [(x - (box.width - w) / 2) / k, (y - (box.height - h) / 2) / k, fw / k, fh / k];
+}
+$('live').onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    $('vid').srcObject = stream; $('camNote').textContent = S.scope === 'mine' ? '把整排牌放進黃框' : '把牌河放進黃框';
+    $('cam').showModal(); await $('vid').play(); frame();
+  } catch (e) { closeCam(); say(e && e.name === 'NotFoundError' ? '找不到相機，請改用「選照片」。' : '相機沒有開啟。請在 iPhone 設定允許使用相機，或改用「選照片」。', true); }
+};
+$('vid').onresize = frame; addEventListener('resize', () => stream && frame());
+$('camX').onclick = closeCam; $('cam').addEventListener('close', closeCam);
+$('camGo').onclick = () => {
+  const v = $('vid'); if (!v.videoWidth) return;
+  const c = grab(v, v.videoWidth, v.videoHeight, frame()); closeCam(); recognise(c);
+};
+
+draw();
+
+/* ---------- 離線 ---------- */
+const native = !!window.Capacitor;                 // 原生 App 的檔案已在手機裡，不需要快取
+if (native) $('off').textContent = '離線可用';
+else {
+  $('install').hidden = !/iPhone|iPad/.test(navigator.userAgent) || navigator.standalone === true;
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.ready.then(() => { $('off').textContent = '離線可用'; });
+  }
+}
+}
+</script>
+</body>
+</html>

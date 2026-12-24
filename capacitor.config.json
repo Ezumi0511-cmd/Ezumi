@@ -1,0 +1,7 @@
+{
+  "appId": "tw.mahjonghelper.app",
+  "appName": "麻將助手",
+  "webDir": "www",
+  "backgroundColor": "#06281f",
+  "ios": { "contentInset": "never", "scrollEnabled": true }
+}
