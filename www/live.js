@@ -132,7 +132,7 @@ const Live = (() => {
   }
   // 同一手牌、同一張只算一次，提示才會馬上出來
   let memo = { key: '', m: new Map() };
-  function calls(t, left = Page.left()) { const key = JSON.stringify(Page.hand()) + !!Page.isRiichi?.() + !!Page.goal?.(), k = t + '-' + left; if (memo.key !== key) memo = { key, m: new Map() }; if (!memo.m.has(k)) memo.m.set(k, Page.claim(t, left)); return memo.m.get(k); }
+  function calls(t, left = Page.left()) { const key = JSON.stringify(Page.hand()) + !!Page.isRiichi?.() + (Page.goal?.() || ''), k = t + '-' + left; if (memo.key !== key) memo = { key, m: new Map() }; if (!memo.m.has(k)) memo.m.set(k, Page.claim(t, left)); return memo.m.get(k); }
   const sent = t => { const i = absorbed.findIndex(q => q.t === t); if (i >= 0) absorbed.splice(i, 1); else expect.push({ t, at: performance.now() }); };
   function hear(e, at) {
     Page.setLeft(e.who === '' || e.who === '上家'); heard = { t: e.t, at }; const L = calls(e.t);
@@ -340,7 +340,7 @@ const Live = (() => {
     const a = Page.advice(), wrong = drew ? btn('wrong', '進牌認錯了') + (drew.t < 34 && mayCall(drew.t) ? btn('notdrawn', '不是摸的，是吃碰') : '') : '', K = a.kongs || [], best = K[0]?.best ? K[0] : null;
     if (a.win) return `<div class="lhero"><div><strong>${a.title}</strong><p>${a.text}</p></div></div><div class="row">${btn('score', '去算' + Page.unit, '', 'main')}${wrong}</div>`;
     const kong = q => btn('kong', `已${q.word}${q === best ? '' : `　${q.pct}`}`, `${q.k},${q.t}`, q === best ? 'main' : ''), others = K.filter(q => q !== best);
-    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong><p>${gain('不槓', a.win1, best.word, best.win)}</p><p>${best.info}</p></div></div><div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">不槓就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`;
+    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong>${a.ai ? '' : `<p>${gain('不槓', a.win1, best.word, best.win)}</p>`}<p>${best.info}</p></div></div><div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">不槓就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`;
     return `<div class="lhero"><span class="t big">${pic(a.id)}</span><div><strong>${a.riichi?.go ? '立直，' : ''}打 ${nm(a.id)}</strong><p>${a.text}</p></div></div><div class="row">${a.riichi ? btn('riichi', `已立直，打 ${nm(a.id)}`, a.id, a.riichi.go ? 'main' : '') : ''}${btn('out', a.riichi ? `打 ${nm(a.id)}，不立直` : `已打出 ${nm(a.id)}`, a.id, a.riichi?.go ? '' : 'main')}${wrong}</div>${a.alts.length ? `<div class="row"><span class="soft">我打了別張</span>${a.alts.map(q => btn('out', `${mini(q.id)}${q.pct}`, q.id)).join('')}</div>` : ''}${others.length ? `<div class="row"><span class="soft">也可以槓，但勝率沒有比較高</span>${others.map(kong).join('')}</div>` : ''}`;
   }
   const mayCall = t => { const c = Page.hand().c, n = i => i >= 0 && i < 27 && (i / 9 | 0) === (t / 9 | 0) && c[i] > 0; return c[t] > 2 || t < 27 && (n(t - 2) && n(t - 1) || n(t - 1) && n(t + 1) || n(t + 1) && n(t + 2)); };
@@ -348,15 +348,17 @@ const Live = (() => {
   const waitText = () => (Page.isRiichi?.() ? '立直中。' : '') + Page.waiting();
   // 叫牌前後的勝率比較
   const p1 = v => `${Math.max(v > 0 ? 1 : 0, Math.round(v * 100))}%`;
+  // 實戰打法直接說推薦度，其他打法比較叫和不叫的勝率
+  const versus = (pass, q, word) => q.ai === undefined ? gain('不叫', pass, word, q.win) : `${word}　推薦 ${p1(q.ai)}`;
   function gain(a, x, b, y) { const d = Math.round(y * 100) - Math.round(x * 100); return `${a} ${p1(x)} → <b class="${y > x ? 'up' : 'down'}">${b} ${p1(y)}</b>（${d ? `${d > 0 ? '+' : '−'}${Math.abs(d)}%` : '差不多'}）`; }
   function claimCard() {
     const r = calls(claim.t), best = r[0], pass = r.find(q => q.k === 'pass'), can = r.filter(q => q.k !== 'pass' && q.k !== 'win'), kinds = [...new Set(can.map(q => q.word[0]))].join('、');
     const head = best.k === 'win' ? best.word + '！' : best.k !== 'pass' ? `建議${best.word}` : can.length ? `可以${kinds}，但不建議` : '不能吃碰', who = claim.auto ? `${claim.who || '別人'}打 ${tileName(claim)}。` : '';
-    const line = q => `<p>${gain('不叫', pass.win, q.word, q.win)}</p>`;
+    const line = q => `<p>${versus(pass.win, q, q.word)}</p>`;
     // 自動看到的：直接給答案，不用按。你碰了、沒碰，鏡頭都會自己看
     if (claim.auto) {
       const call = best.k !== 'pass', words = { win: best.word, pon: '碰', kong: '槓', chi: best.word }, more = can.filter(q => q !== best);
-      return `<div class="lhero call-now${call ? ' go' : ''}"><span class="t big">${pic(claim.red ? 42 + (claim.t - 4) / 9 : claim.t)}</span><div><strong>${call ? words[best.k] + '！' : `不要${kinds}`}</strong><p>${who}${best.k === 'win' ? best.info : ''}</p>${best.k === 'win' ? '' : (call ? [best] : can).map(line).join('')}${call && best.k !== 'win' ? `<p>${best.info}</p>` : ''}</div></div>${call && best.k !== 'win' ? more.map(q => `<p class="soft">${gain('不叫', pass.win, q.word, q.win)}</p>`).join('') : ''}<div class="row">${best.k === 'win' ? btn('claim', best.done, 0, 'main') : ''}${btn('reclaim', '認錯了')}</div>`;
+      return `<div class="lhero call-now${call ? ' go' : ''}"><span class="t big">${pic(claim.red ? 42 + (claim.t - 4) / 9 : claim.t)}</span><div><strong>${call ? words[best.k] + '！' : `不要${kinds}`}</strong><p>${who}${best.k === 'win' ? best.info : ''}</p>${best.k === 'win' ? '' : (call ? [best] : can).map(line).join('')}${call && best.k !== 'win' ? `<p>${best.info}</p>` : ''}</div></div>${call && best.k !== 'win' ? more.map(q => `<p class="soft">${versus(pass.win, q, q.word)}</p>`).join('') : ''}<div class="row">${best.k === 'win' ? btn('claim', best.done, 0, 'main') : ''}${btn('reclaim', '認錯了')}</div>`;
     }
     return `<div class="lhero"><span class="t big">${pic(claim.red ? 42 + (claim.t - 4) / 9 : claim.t)}</span><div><strong>${head}</strong>${best.k === 'win' ? `<p>${who}${best.info}</p>` : `<p>${who}${can.length ? '勝率比較：' : ''}</p>` + can.map(line).join('')}</div></div><div class="row">${r.map((q, i) => btn('claim', q.done, i, i ? '' : 'main')).join('')}${btn('reclaim', '認錯了')}</div>${claim.t < 27 && !Page.isRiichi?.() ? leftSeg() : ''}${r.filter(q => q.k !== 'win').map(q => `<p class="soft"><b>${q.word}</b>　${q.info}</p>`).join('')}`;
   }
@@ -367,11 +369,11 @@ const Live = (() => {
     const my = hint = { key, rows: hint.rows.filter(q => Page.hand().c[q.t] > 1), done: false }, rows = [], h = Page.hand().c.slice();
     for (let t = 0; t < 34; t++) if (h[t] > 1) {
       await wait(20); if (hint !== my || stage() !== 'draw') { if (hint === my) hint = { key: '', rows: [], done: true }; return; }
-      const n = Page.appear(t); if (!n.n) continue; const L = calls(t, false), pass = L.find(q => q.k === 'pass'); for (const q of L) if (q.k === 'pon' || q.k === 'kong') rows.push({ t, k: q.k, word: q.word, win: q.win, pass: pass.win, best: L[0] === q, ...n });
+      const n = Page.appear(t); if (!n.n) continue; const L = calls(t, false), pass = L.find(q => q.k === 'pass'); for (const q of L) if (q.k === 'pon' || q.k === 'kong') rows.push({ t, k: q.k, word: q.word, win: q.win, ai: q.ai, pass: pass.win, best: L[0] === q, ...n });
     }
-    my.rows = rows.sort((a, b) => b.best - a.best || (b.win - b.pass) - (a.win - a.pass)); my.done = true; if ($('lcalls')) $('lcalls').innerHTML = hintRows();
+    my.rows = rows.sort((a, b) => b.best - a.best || (b.ai ?? b.win - b.pass) - (a.ai ?? a.win - a.pass)); my.done = true; if ($('lcalls')) $('lcalls').innerHTML = hintRows();
   }
-  const hintRows = () => { const l = hint.rows; return `<h3>${l.length ? '別人打這些時' : hint.done ? '手上沒有能碰的牌' : '正在算能碰的牌…'}</h3>` + l.map(q => `<div class="call">${mini(q.t)}<span><b>${q.best ? '要' : '不要'}${q.k === 'pon' ? '碰' : '槓'}</b>　${gain('不叫', q.pass, q.k === 'pon' ? '碰' : '槓', q.win)}<small>剩 ${q.n} 張，${q.k === 'pon' ? '碰' : '槓'}得到約 ${p1(q.p)}</small></span></div>`).join(''); };
+  const hintRows = () => { const l = hint.rows; return `<h3>${l.length ? '別人打這些時' : hint.done ? '手上沒有能碰的牌' : '正在算能碰的牌…'}</h3>` + l.map(q => `<div class="call">${mini(q.t)}<span><b>${q.best ? '要' : '不要'}${q.k === 'pon' ? '碰' : '槓'}</b>　${q.ai === undefined ? gain('不叫', q.pass, q.k === 'pon' ? '碰' : '槓', q.win) : `推薦 ${p1(q.ai)}`}<small>剩 ${q.n} 張，${q.k === 'pon' ? '碰' : '槓'}得到約 ${p1(q.p)}</small></span></div>`).join(''); };
   function refresh() { if ($('lwait') && stage() === 'draw') { $('lwait').textContent = waitText(); hints(); } }
   const picker = () => `<strong>${{ hand: `${nm(pick.f?.id ?? 0)} 認錯了？選正確的牌`, draw: '進的是哪一張？', other: '別人打了哪一張？', add: '補哪一張？' }[pick.kind]}</strong>${palette()}<div class="row">${pick.kind === 'hand' ? (Page.count() === base() + 1 ? btn('out', `打出 ${nm(pick.f.id)}`, pick.f.id) : '') + btn('del', '刪除這張') : ''}${btn('cancel', '取消')}</div>`;
   const real = id => id > 41 ? (id - 42) * 9 + 4 : id;
@@ -391,7 +393,7 @@ const Live = (() => {
   }
   // 存下這一刻的原始畫面，之後可以拿來訓練辨識
   function shot() { const v = size(), c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(frame || $('vid'), 0, 0); c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `mahjong-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); c.width = 0; status('已存到「下載」資料夾'); }); }
-  const goalBtn = () => Page.goal ? btn('goal', `打法：${Page.goal() ? '大牌' : '穩贏'}`) : '';
+  const goalBtn = () => Page.goal ? btn('goal', `打法：${Page.goal()}`) : '';
   const act = {
     // 打法：穩贏或大牌（只有日麻）
     goal: () => { Page.goal(true); said = ''; if (screen) Glance.again(); else { memo = { key: '' }; hint = { key: '', rows: [], done: false }; } render(); },

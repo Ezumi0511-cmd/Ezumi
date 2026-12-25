@@ -4,7 +4,7 @@ const Glance = (() => {
   const KEEP = 2600;                               // 發亮的框會一閃一閃，熄掉這麼久才算過去了
   let row, gone, cand, hand, hot, glows, hist, memo, plan, lost, held, said, riichi, info, left0, shaky = '';
   const upright = b => Math.abs(Math.sin(b.a)) > .8, mid = l => l.slice().sort((a, b) => a - b)[l.length >> 1];
-  function reset() { row = null; gone = 0; cand = { key: '', n: 0 }; hand = null; hot = null; glows = false; hist = []; memo = new Map(); plan = null; lost = 0; held = ''; riichi = null; info = {}; left0 = null; shaky = ''; said = { key: '' }; Watch.reset(); if (!Page.sample()) Page.clear(); }
+  function reset() { row = null; gone = 0; cand = { key: '', n: 0 }; hand = null; hot = null; glows = false; hist = []; lock = [0, 0, 0, 0]; memo = new Map(); plan = null; lost = 0; held = ''; riichi = null; info = {}; left0 = null; shaky = ''; said = { key: '' }; Watch.reset(); if (!Page.sample()) Page.clear(); }
 
   /* ---------- 哪些是自己的牌 ---------- */
   // 視窗不會動：認過一次手牌的位置，之後就看同一個地方，剩幾張都找得到。右邊躺著的是吃碰槓
@@ -76,24 +76,36 @@ const Glance = (() => {
     // 左上角翻開的是寶牌指示牌（認得出雀魂的面板時才這樣看）
     const top = row ? row.y - row.l : c.height * .8, sign = info.soul ? b.filter(q => q.t < 34 && q.p > .6 && upright(q) && q.x < .17 * c.width && q.y < .17 * c.height) : [], l = b.filter(q => !own.includes(q) && !sign.includes(q) && q.t < 34 && q.p > .5 && q.y < top), seen = zero(), my = zero(); let lie = 0;
     for (const q of l) { const at = q.y > c.height * .5 && Math.abs(q.x / c.width - .5) < .13; if (at && !upright(q)) lie++; (at ? my : seen)[q.t]++; }
-    hist.push({ seen, my, lie, dora: sign.map(q => q.t).sort((x, y) => x - y).join() }); if (hist.length > 5) hist.shift();
+    hist.push({ seen, my, lie, dora: sign.map(q => q.t).sort((x, y) => x - y).join(), seats: info.soul && Page.goal && performance.now() - info.at < 300 ? Seats.split(l, c.width, c.height) : null }); if (hist.length > 5) hist.shift();
     const m = k => zero().map((_, t) => mid(hist.map(h => h[k][t])));
-    return { l, seen: m('seen'), my: m('my'), lie: mid(hist.map(h => +(h.lie === 1))) > 0, dora: most(hist.map(h => h.dora)).split(',').filter(Boolean).map(Number) };
+    const who = seats();
+    return { l, seats: who, seen: m('seen'), my: m('my'), lie: who ? who.ri[0] : mid(hist.map(h => +(h.lie === 1))) > 0, dora: most(hist.map(h => h.dora)).split(',').filter(Boolean).map(Number) };
   }
 
   /* ---------- 別人剛打的牌 ---------- */
-  const calls = (t, left) => { const k = held + t + left; if (!memo.has(k)) { if (memo.size > 400) memo.clear(); memo.set(k, Page.claim(t, left)); } return memo.get(k); };
+  const calls = (t, left, more = {}) => { const k = held + t + left + (more.from || '') + (more.red ? 'r' : ''); if (!memo.has(k)) { if (memo.size > 400) memo.clear(); memo.set(k, Page.claim(t, left, more)); } return memo.get(k); };
   const can = l => l.some(q => q.k !== 'pass');
+  /* ---------- 哪張是誰的 ---------- */
+  // 每家各自用最近幾幀投票，偶爾漏看一張也不受影響。看到橫放的牌就記住立直，直到那家的牌河清空
+  let lock = [0, 0, 0, 0];
+  function seats() {
+    const H = hist.map(h => h.seats).filter(Boolean); if (!H.length) return null; const vote = f => JSON.parse(most(H.map(h => JSON.stringify(f(h))).reverse()));
+    const rivers = [0, 1, 2, 3].map(i => vote(h => h.rivers[i])), foes = [0, 1, 2].map(i => vote(h => h.foes[i]));
+    for (let i = 0; i < 4; i++) { if (rivers[i].length < lock[i] - 1 || !rivers[i].length) lock[i] = 0; if (H.filter(h => h.ri[i]).length * 2 > H.length && H.length > 2 || lock[i]) lock[i] = Math.max(lock[i], rivers[i].length); }
+    return { rivers, foes, ri: lock.map(n => n > 0) };
+  }
+  // 牌在誰的牌河裡：1 下家、2 對家、3 上家
+  const whose = (q, c) => { const h = c.width * 9 / 16, u = q.x / c.width, v = (q.y - Math.max(0, c.height - h)) / h, i = Seats.RIVER.findIndex(([x0, x1, y0, y1], i) => i && u > x0 && u < x1 && v > y0 && v < y1); return i > 0 ? i : 0; };
   function heard(b, own, c, at) {
     const events = Watch.see(b, own, c.width, c.height, true), q = b.filter(q => q.hot && !own.includes(q)).sort((x, y) => y.hot - x.hot)[0];
     if (q) {
-      glows = true; if (!hot?.lit || Math.hypot(hot.x - q.x, hot.y - q.y) > .6 * q.w) hot = { x: q.x, y: q.y, lit: true, P: new Float32Array(43), n: 0, left: !upright(q) && q.x < c.width / 2 };
+      glows = true; if (!hot?.lit || Math.hypot(hot.x - q.x, hot.y - q.y) > .6 * q.w) hot = { x: q.x, y: q.y, lit: true, P: new Float32Array(43), n: 0, left: !upright(q) && q.x < c.width / 2, from: whose(q, c) };
       hot.at = at; hot.n++; q.P.forEach((v, t) => { hot.P[t] += v; });
       // 遊戲只會在能叫的時候發亮，所以只從叫得到的牌裡選
       let best = -1; for (let t = 0; t < 34; t++) if (hot.P[t] > .02 * hot.n && (best < 0 || hot.P[t] > hot.P[best]) && can(calls(t, hot.left))) best = t;
       hot.t = best; hot.red = q.red && q.t === best;
     } else if (!glows && events.length) {          // 畫面卡住時會一次多出好幾張，先看能叫的那張
-      const left = e => e.who === '上家' || e.who === '', e = events.filter(e => can(calls(e.t, left(e)))).at(-1) || events.at(-1); hot = { t: e.t, red: e.red, x: e.q.x, y: e.q.y, at: at + 5000, left: left(e) }; }
+      const left = e => e.who === '上家' || e.who === '', e = events.filter(e => can(calls(e.t, left(e)))).at(-1) || events.at(-1); hot = { t: e.t, red: e.red, x: e.q.x, y: e.q.y, at: at + 5000, left: left(e), from: whose(e.q, c) }; }
     if (hot && at - hot.at > KEEP) hot = null;
     return hot && hot.t >= 0 ? hot : null;
   }
@@ -105,13 +117,15 @@ const Glance = (() => {
   const card = (tone, id, big, text = '') => `<div class="ans ${tone}">${id === null ? '' : `<span class="t big">${pic(id)}</span>`}<div><strong>${big}</strong>${text ? `<p>${text}</p>` : ''}</div></div>`;
   function cut() {
     const a = Page.advice(); if (a.win) return card('go', null, a.title, '');
-    const k = a.kongs?.[0]; if (k?.best) return card('go', k.t, k.word, `勝率 ${p1(a.win1)} → ${p1(k.win)}`);
+    const k = a.kongs?.[0]; if (k?.best) return card('go', k.t, k.word, a.ai ? '' : `勝率 ${p1(a.win1)} → ${p1(k.win)}`);
+    if (a.ai) return card(a.ai.risk > .1 ? 'no' : '', a.id, `${a.riichi?.go ? '立直，' : ''}打 ${nm(a.id)}`, `勝率 ${a.pct}・放銃 ${p1(a.ai.deal)}${a.ai.risk >= .05 ? `<br>這張有 ${p1(a.ai.risk)} 會放銃` : ''}`);
     return card('', a.id, `${a.riichi?.go ? '立直，' : ''}打 ${nm(a.id)}`, `${a.goal ? a.goal + '<br>' : ''}勝率 ${a.pct}${a.riichi && !a.riichi.go ? '，不要立直' : ''}`);
   }
   function claim(h) {
-    const L = calls(h.t, h.left), b = L[0], pass = L.find(q => q.k === 'pass'), id = h.red ? 42 + (h.t - 4) / 9 : h.t; if (!can(L)) return '';
+    const L = calls(h.t, h.left, h), b = L[0], pass = L.find(q => q.k === 'pass'), id = h.red ? 42 + (h.t - 4) / 9 : h.t; if (!can(L)) return '';
     if (b.k === 'win') return card('go', id, '胡！');
     const o = L.filter(q => q.k !== 'pass' && q.k !== 'win'), show = q => ({ pon: '碰', kong: '槓', chi: '吃' }[q.k]), with3 = q => q.k === 'chi' ? `${[0, 1, 2].map(i => mini(q.low + i)).join('')}　` : '';
+    if (b.ai !== undefined) return b.k === 'pass' ? card('no', id, `不要${[...new Set(o.map(show))].join('、')}`, `推薦 ${p1(b.ai)}`) : card('go', id, `${show(b)}！`, `${with3(b)}推薦 ${p1(b.ai)}${b.cut === undefined ? '' : `，接著打 ${nm(b.cut)}`}`);
     if (b.k !== 'pass') return card('go', id, `${show(b)}！`, `${with3(b)}${b.goal ? b.goal + '<br>' : ''}勝率 ${p1(pass.win)} → ${p1(b.win)}${b.cut === undefined ? '' : `，接著打 ${nm(b.cut)}`}`);
     return card('no', id, `不要${[...new Set(o.map(show))].join('、')}`, pass.goal ? `${pass.goal}<br>叫了約 ${o[0].goal.split('約 ').at(-1)}` : `勝率 ${p1(pass.win)}，叫了剩 ${p1(o[0].win)}`);
   }
@@ -136,7 +150,7 @@ const Glance = (() => {
     if (dealer > 3) { info.at = at; info.soul = true; if ((info.three = (info.three || 0) + 1) > 2) { hand = hot = null; return { ...out0, html: card('wait', null, '這桌是三人麻將', '規則不一樣，目前只會算四人麻將') }; } }
     else if (dealer !== undefined) { info.three = 0; info.soul = true; const s = (4 - dealer) % 4; info.n = info.s === s ? (info.n || 0) + 1 : 1; info.s = s; info.at = at; if (info.n > 2) info.seat = s; }
     // 雀魂的中央面板不見了：在結算、大廳或看別人胡牌，畫面上的牌不是你的
-    if (info.soul && at - info.at > 1200) { p = null; blur = false; hot = null; lost ||= at; if (at - info.at > 2500) return { ...out0, html: card('wait', null, '等牌局開始') }; }
+    if (info.soul && at - info.at > 1200) { p = null; blur = false; hot = null; lost ||= at; if (at - info.at > 2500) { hand = null; return { ...out0, html: card('wait', null, '等牌局開始') }; } }
     const out = { own, river: [], hot: null, html: '', note: '' };
     if (p) {
       const key = JSON.stringify([p.g.c, p.g.melds.map(m => m.k + m.t).sort(), p.g.red]);
@@ -153,7 +167,7 @@ const Glance = (() => {
     if (hand && own.length && (blur || at - (lost || at) < 1500)) {
       // 橫放的牌常被手或動畫遮住：手牌沒變就先當作還在立直
       if (riichi && (at - riichi.at > 6000 || !riichi.c.every((n, t) => hand.c[t] >= n))) riichi = null;
-      const lie = t.lie || !!riichi; Page.look(t.seen, t.my, lie, { dora: t.dora, seat: info.seat }); held = JSON.stringify([hand.key, t.seen, t.my, lie, t.dora, info.seat, Page.goal?.()]);
+      const lie = t.lie || !!riichi; Page.look(t.seen, t.my, lie, { dora: t.dora, seat: info.seat, table: t.seats }); held = JSON.stringify([hand.key, t.seen, t.my, lie, t.dora, info.seat, Page.goal?.(), t.seats]);
       if (t.lie && hand.n === Page.base && Page.isRiichi?.()) riichi = { c: hand.c, at };
       const h = hand.n === Page.base ? heard(b, own, c, at) : (Watch.see(b, own, c.width, c.height, true), null);
       out.hot = h; out.html = hand.n === Page.base + 1 ? once(hand.key, cut) : h && once(hand.key + h.t + h.left, () => claim(h)) || waiting(40);
