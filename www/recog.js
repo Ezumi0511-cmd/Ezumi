@@ -103,9 +103,28 @@ const Recog = (() => {
   }
   const mid = l => l.slice().sort((a, b) => a - b)[l.length >> 1];
   // 傳入 canvas，回傳 [{t, p, x, y, w, l, a, P, f}]。side：第一次偵測的長邊像素
-  async function run(src, side) {
+  // lit：順便找發亮的牌（電腦版），b.hot 越大越亮
+  async function run(src, side, lit = false) {
     await load(); made = [];
-    try { return await scan(src, side); } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
+    try { const b = await scan(src, side); if (lit) glow(src, b); return b; } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
+  }
+  // 遊戲會用亮綠色的框圈出能叫的那張牌：找淺綠色的線，看它圍住哪一張
+  function glow(src, boxes) {
+    const k = Math.min(1, 1280 / Math.max(src.width, src.height)), W = Math.round(src.width * k), H = Math.round(src.height * k), [, x] = canvas(W, H); x.drawImage(src, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data, on = new Uint8Array(W * H), S = [];
+    for (let i = 0, p = 0; p < on.length; p++, i += 4) if (d[i + 1] > 165 && d[i + 1] - d[i] > 24 && d[i + 1] - d[i + 2] > 8 && d[i + 2] > 80) on[p] = 1;
+    for (let p = 0; p < on.length; p++) if (on[p] === 1) {
+      let n = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; S.push(p); on[p] = 2;
+      while (S.length) { const q = S.pop(), a = q % W, b = q / W | 0; n++; if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b; for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const r = q + v * W + u; if (a + u >= 0 && a + u < W && on[r] === 1) { on[r] = 2; S.push(r); } } }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1; if (n < 40 || h < 10) continue;
+      let best = null; const cx = (x0 + x1) / 2 / k, cy = (y0 + y1) / 2 / k, side = w < .5 * h;
+      if (!side && (w < 16 || n > .55 * w * h)) continue;
+      for (const q of boxes) { const c = Math.abs(Math.cos(q.a)), s = Math.abs(Math.sin(q.a)), bw = q.l * c + q.w * s, bh = q.l * s + q.w * c, g = Math.abs(q.y + .45 * bh - cy) / bh, e = Math.hypot((q.x - cx) / bw, g);          // 框貼著桌面，比牌面低約半張
+        // 框被旁邊的牌擋住，只露出左邊或右邊那一條
+        if (side) { if (h / k > .8 * bh && h / k < 2 * bh && Math.abs(Math.abs(q.x - cx) - .5 * bw) < .25 * bw && g < .45 && (!best || g < best.e)) best = { q, e: g }; }
+        else if (w / k > .9 * bw && w / k < 2.1 * bw && h / k > .6 * bh && h / k < 3 * bh && Math.abs(q.x - cx) < .35 * bw && q.y < cy + .35 * bh && q.y > cy - 1.1 * bh && (!best || e < best.e)) best = { q, e }; }
+      if (best) best.q.hot = Math.max(best.q.hot || 0, n / (w + h));
+    }
   }
   async function scan(src, side = 960) {
     const all = [0, 0, src.width, src.height];

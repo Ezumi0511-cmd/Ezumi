@@ -58,13 +58,13 @@ async function loadModel() {
 // 背景辨識沒回應（手機記憶體不足時會被系統關掉）：整個重開
 let reviving = null;
 const revive = () => reviving ??= (async () => { worker?.quit(); worker = null; try { await loadModel(); } finally { reviving = null; } })();
-async function see(c, side) {
+async function see(c, side, lit = false) {
   let b;
   if (worker) {
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-    b = await within(ask({ px: d.data.buffer, w: c.width, h: c.height, side }, [d.data.buffer]), 15000);
+    b = await within(ask({ px: d.data.buffer, w: c.width, h: c.height, side, lit }, [d.data.buffer]), 15000);
   }
-  else b = await Recog.run(c, side);
+  else b = await Recog.run(c, side, lit);
   return tidy(b);
 }
 function tidy(b) {  for (const q of b) { if (!Page.flowers) { q.P[42] += q.P.subarray(34, 42).reduce((x, y) => x + y, 0) * .5; q.P.fill(0, 34, 42); } Taught.apply(q); Recog.label(q); }
@@ -83,13 +83,13 @@ const Fast = (() => {
     } catch (e) { console.warn(e); n?.quit(); } finally { busy = false; }
   }
   // 整個畫面直接交給背景程式，不經過這一頁
-  async function see(src, W, H, side) {
+  async function see(src, W, H, side, lit = true) {
     const k = Math.min(1, 2560 / Math.max(W, H)), z = [Math.round(W * k), Math.round(H * k)], img = window.VideoFrame && src instanceof VideoFrame ? src.clone() : await createImageBitmap(src);
-    const b = await within(ask({ img, w: z[0], h: z[1], side }, [img], w), 8000); for (const q of b) { q.x /= k; q.y /= k; q.w /= k; q.l /= k; } return tidy(b);
+    const b = await within(ask({ img, w: z[0], h: z[1], side, lit }, [img], w), 8000); for (const q of b) { q.x /= k; q.y /= k; q.w /= k; q.l /= k; } return tidy(b);
   }
   // 第一次用之前和 CPU 的結果對照，有些顯示卡驅動會算錯
   async function check(c, side, b) {
-    if (b.length < 6) return; const r = await see(c, c.width, c.height, side), same = b.filter(p => r.some(q => q.t === p.t && Math.hypot(q.x - p.x, q.y - p.y) < .5 * p.w)).length;
+    if (b.length < 6) return; const r = await see(c, c.width, c.height, side, false), same = b.filter(p => r.some(q => q.t === p.t && Math.hypot(q.x - p.x, q.y - p.y) < .5 * p.w)).length;
     if (same >= b.length * .8 && r.length < b.length * 1.3 + 2) ok = true; else { console.warn('gpu', same, b.length, r.length); tries = 9; drop(); }
   }
   function drop() { w?.quit(); w = null; ok = false; }
@@ -98,8 +98,8 @@ const Fast = (() => {
 
 // 你更正過的牌：記住它的特徵，下次看到很像的就照你說的認
 const Taught = {
-  L: (() => { try { return JSON.parse(localStorage.getItem('mahjong-taught')) || []; } catch { return []; } })().map(([t, s]) => ({ t, s, f: Float32Array.from(atob(s), c => (c.charCodeAt(0) << 24 >> 24) / 127) })),
-  save() { try { localStorage.setItem('mahjong-taught', JSON.stringify(this.L.map(q => [q.t, q.s]))); } catch {} },
+  L: (() => { try { return JSON.parse(localStorage.getItem('mahjong-taught-2')) || []; } catch { return []; } })().map(([t, s]) => ({ t, s, f: Float32Array.from(atob(s), c => (c.charCodeAt(0) << 24 >> 24) / 127) })),
+  save() { try { localStorage.setItem('mahjong-taught-2', JSON.stringify(this.L.map(q => [q.t, q.s]))); } catch {} },
   add(t, f) {
     if (!f) return false; const mx = Math.max(...f.map(Math.abs)) || 1, b = Int8Array.from(f, v => Math.round(v / mx * 127)), z = Math.hypot(...b);
     this.L.push({ t, s: btoa(String.fromCharCode(...new Uint8Array(b.buffer))), f: Float32Array.from(b, v => v / z) }); if (this.L.length > 80) this.L.shift(); this.save(); return true;

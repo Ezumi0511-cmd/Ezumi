@@ -70,6 +70,7 @@
 <script src="recog.js"></script>
 <script src="ui.js"></script>
 <script src="watch.js"></script>
+<script src="screen.js"></script>
 <script src="live.js"></script>
 <script>
 {
@@ -239,6 +240,7 @@ function drawPane() {
   $('pane').innerHTML = S.tab === 'play' ? play() : S.tab === 'score' ? scorePane() : rulesPane();
 }
 function draw() {
+  if (Live.quiet()) return save();                 // 讀電腦畫面時這一頁被蓋住，不必重畫
   drawHand(); drawPal(); drawPane();
   $('undo').disabled = !undo.length;
   document.querySelectorAll('#scope button').forEach(b => b.setAttribute('aria-pressed', b.dataset.scope === S.scope)); $('photoHint').textContent = HINT[S.scope];
@@ -321,7 +323,7 @@ function claimList(t, left = S.left) {
   const { options, pick } = E.claims(S.g.c, S.g.melds, S.g.seen, t, left, { ligu: S.x.ligu }, payoff);
   const word = o => ({ win: '胡', pon: '碰', kong: '槓', pass: '不要叫' }[o.k] || `吃 ${[0, 1, 2].map(i => nm(o.low + i)).join('')}`);
   const info = o => o.k === 'win' ? `約 ${payoff(S.g.melds)(S.g.c, t).tai} 台` : `${o.need === 1 ? `聽牌，等 ${o.list.map(a => nm(a.t)).join('、')}，還有 ${o.count} 張` : `${readyText(o.need)}，${o.count} 張可進`}${o.cut !== undefined ? `，接著打 ${nm(o.cut)}` : ''}。胡牌率約 ${pct(o)}`;
-  return [pick, ...options.filter(o => o !== pick)].map(o => ({ k: o.k, low: o.low, win: o.win, word: word(o), info: info(o), done: o.k === 'win' ? '胡了，去算台' : o.k === 'pass' ? '沒叫' : `我${word(o)}了` }));
+  return [pick, ...options.filter(o => o !== pick)].map(o => ({ k: o.k, low: o.low, win: o.win, cut: o.cut, word: word(o), info: info(o), done: o.k === 'win' ? '胡了，去算台' : o.k === 'pass' ? '沒叫' : `我${word(o)}了` }));
 }
 const outTile = t => { S.claim = null; change(g => { g.c[t]--; const i = g.unsure.indexOf(t); if (i >= 0) g.unsure.splice(i, 1); g.seen[t]++; g.last = null; g.win = null; g.ban = null; g.rin = 0; }); };
 const Bot = {
@@ -343,6 +345,10 @@ const Bot = {
   claim: claimList, appear: t => { const r = E.remain(S.g.c, S.g.melds, S.g.seen); return { n: r[t], p: E.appear(t, S.g.c[t], r) }; },
   // 鏡頭在牌桌上看到的張數：只增加，不會超過剩下的張數。free：手動選的牌一定算數，和看到的張數衝突就讓它
   observe(c) { let ch = false; if (!S.g.sample) c.forEach((n, t) => { const v = Math.min(n, usedOf(t) + S.g.seen[t]); if (v > S.g.seen[t]) { S.g.seen[t] = v; ch = true; } }); if (ch) save(); return ch; },
+  // 電腦版：手牌和吃碰已經分好
+  make(hand, melds) { const g = fresh(); g.melds = melds.map(({ k, t }) => ({ k, t })); for (const b of hand) { if (b.t > 33) g.fl[b.t - 34] = true; else { g.c[b.t]++; g.last = b.t; } } return { g, hand, n: E.total(g.c, g.melds) }; },
+  // 電腦版：桌上看得到的牌整批換成這一刻的
+  look(seen, mine) { const g = S.g; g.seen = seen.map((n, t) => Math.max(0, Math.min(n + mine[t], 4 - g.c[t]))); },
   free: t => { if (t < 34 && usedOf(t) < 1 && S.g.seen[t]) S.g.seen[t]--; },
   left: () => S.left, setLeft: v => { S.left = v; save(); }, skip: t => { if (usedOf(t) > 0) change(g => { g.seen[t]++; }); },
   win: t => { S.tab = 'score'; Object.assign(S.x, { self: false }); change(g => { g.c[t]++; g.last = g.win = t; g.skip = {}; }); }, score: () => { S.tab = 'score'; S.x.self = true; S.x.kongDraw = S.g.rin === 2; S.g.win = S.g.last; },
