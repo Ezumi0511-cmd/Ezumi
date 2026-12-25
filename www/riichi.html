@@ -180,7 +180,7 @@ let bigMemo = { key: '' };
 const bigWait = () => { const key = JSON.stringify([S.g.c, S.g.melds, S.g.seen, S.g.mine, S.g.dora, S.g.red, S.x.seat, S.x.round, S.x.riichi]); if (bigMemo.key !== key) bigMemo = { key, v: Big.wait(bigHand()) }; return bigMemo.v; };
 const LARGE = 7700, near100 = v => (Math.round(v / 100) * 100).toLocaleString();
 const goalText = b => b?.pts ? `${b.pts < LARGE ? '難做大牌，先求和：' : '目標 '}${Big.label(b)}，約 ${near100(b.pts)} 點` : '';
-const GOALS = { ai: ['實戰', '攻守都算：和自己對局一百多萬局練出來的，會避開危險牌，也會決定要不要立直、鳴牌。'], '': ['穩贏', '只看和牌率，不管點數，也不防守。'], big: ['大牌', '看平均得點：能湊大牌就去湊，湊不了就先求和。和牌次數會變少。'] };
+const GOALS = { ai: ['實戰', '攻守都算：和自己對局兩百多萬局練出來的，會避開危險牌，也會決定要不要立直、鳴牌。'], '': ['穩贏', '只看和牌率，不管點數，也不防守。'], big: ['大牌', '看平均得點：能湊大牌就去湊，湊不了就先求和。和牌次數會變少。'] };
 const goalSeg = () => `<div class="seg" role="group" aria-label="打法" style="margin-top:14px">${Object.entries(GOALS).map(([k, v]) => `<button data-goal="${k}" aria-pressed="${goalNow() === k}">${v[0]}</button>`).join('')}</div><p class="soft" style="margin-top:6px">${GOALS[goalNow()][1]}</p>`;
 const goalNow = () => S.ai && Brain.ready() ? 'ai' : S.big ? 'big' : '', setGoal = k => { S.ai = k === 'ai'; S.big = k === 'big'; };
 /* ---------- 實戰打法 ---------- */
