@@ -16,6 +16,7 @@ jobs:
       - name: 建立 iOS 專案
         run: |
           mv ios ios-assets
+          rm -f www/ort/ort.webgpu.min.js www/ort/*asyncify*      # 只有電腦版用
           npx cap add ios
           P=ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 拍攝麻將牌，在手機內辨識" "$P"

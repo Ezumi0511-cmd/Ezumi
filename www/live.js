@@ -1,7 +1,7 @@
 // 即時辨識：鏡頭開著連續看，多幀一致才採用。流程：掃手牌 → 建議打哪張 → 等進牌 → 再建議
 const Live = (() => {
   let stream = null, tok = 0, mode = null, hist = [], single = [], pick = null, claim = null, stale = null, gone = 0, src = [], drew = null, forced = [], lastOut = null, offer = null, offerKey = '', shown = [], news = '', wake = null, fails = 0, roi = null, since = 0;
-  let now = null, expect = [], absorbed = [], heard = null, blind = [], extra = [], grace = null, stuck = 0, turnNo = 0, hint = { key: '', rows: [], done: true }, frozen = { t: -1, at: 0, n: 0 }, screen = false, boxesNow = [], pip = null, frame = null;
+  let now = null, expect = [], absorbed = [], heard = null, blind = [], extra = [], grace = null, stuck = 0, turnNo = 0, hint = { key: '', rows: [], done: true }, frozen = { t: -1, at: 0, n: 0 }, screen = false, boxesNow = [], pip = null, frame = null, last = null;
   const base = () => Page.base, sum = c => c.reduce((a, b) => a + b, 0);
   const auto = () => { if (Page.sample()) return 'mine'; const n = Page.count(); return n === base() + 1 ? 'cut' : n === base() ? 'draw' : 'mine'; };
   const stage = () => mode || auto(), tileName = b => nm(b.red ? 42 + (b.t - 4) / 9 : b.t);
@@ -41,10 +41,10 @@ const Live = (() => {
     }
   }
   async function openCam() { return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } } }); }
-  const openSrc = () => screen ? navigator.mediaDevices.getDisplayMedia({ audio: false, video: { width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 10, max: 15 } } }) : openCam();
+  const openSrc = () => screen ? navigator.mediaDevices.getDisplayMedia({ audio: false, video: { width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } } }) : openCam();
   async function start(kind) {
     screen = kind === 'screen'; $('cam').classList.toggle('screen', screen); if (!screen) $('view').style.aspectRatio = $('view').style.maxWidth = '';
-    const my = ++tok; fails = 0; news = ''; Watch.reset(); now = null; roi = null; heard = null; expect = []; absorbed = []; frozen = { t: -1, at: performance.now(), n: 0 };
+    const my = ++tok; fails = 0; news = ''; Watch.reset(); last = null; now = null; roi = null; heard = null; expect = []; absorbed = []; frozen = { t: -1, at: performance.now(), n: 0 };
     try {
       stream = await openSrc(); if (my !== tok) return stop();
       if (screen) stream.getVideoTracks()[0].onended = () => { if (my === tok) { stop(); say('已停止分享畫面。'); } };
@@ -53,7 +53,7 @@ const Live = (() => {
     } catch (e) { stop(); if (kind === 'screen') return say('沒有選擇要讀取的視窗。再按一次「讀取電腦畫面」，選麻將遊戲的視窗。', true); return say(e && e.name === 'NotFoundError' ? '找不到相機，請改用照片或手動點牌。' : '相機沒有開啟。請在 iPhone 設定允許使用相機，或改用照片。', true); }
     if (my !== tok) return;
     navigator.wakeLock?.request('screen').then(w => { if (my === tok) wake = w; else w.release(); }, () => {});   // 不必等它
-    if (screen) feed(my);
+    if (screen) { feed(my); Fast.load(); }
     loop(my);
   }
   // 鏡頭畫面停住（來電、切換 App、系統收回鏡頭）：先叫它繼續播，不行就重開鏡頭
@@ -80,11 +80,12 @@ const Live = (() => {
     const z = size(); if (!z.videoWidth) return nap(120);
     const st = stage(), t0 = performance.now(), full = crop(), W = full[2], H = full[3], hand = st === 'mine' || st === 'cut' || st === 'draw';
     // 看牌桌要整個畫面、解析度高一點；看手牌只要那一條，快很多。兩種輪流，桌上有新牌時多看牌桌
-    const board = (st === 'draw' || st === 'cut') && (turnNo++ % (st === 'cut' ? 4 : 2) === 0 || Watch.busy() && turnNo % 3 > 0);
-    const zone = board ? [0, 0, 1, 1] : hand && roi && ++since < 5 ? roi : (since = 0, st === 'other' ? [.2, .12, .6, .76] : [0, 0, 1, 1]);
-    const a = [full[0] + zone[0] * W, full[1] + zone[1] * H, zone[2] * W, zone[3] * H], g = grab(frame || v, z.videoWidth, z.videoHeight, a, screen ? 2560 : st === 'table' || board ? 1920 : 1500, G), k = zone[2] * W / g.width;
-    let b; try { b = await see(g, screen && zone !== roi ? 1600 : st === 'table' || board ? 1120 : st === 'other' || st === 'dora' ? 480 : zone === roi ? 960 : 800); fails = 0; }
-    catch (e) { console.error(e); if (++fails > 2 || e.message === 'stuck') { status('辨識卡住了，正在自動重新啟動…', true); await revive().catch(() => {}); fails = 0; } return wait(400); }
+    // 有顯示卡時夠快，每一幀都看整個畫面
+    const fast = screen && Fast.on, board = (st === 'draw' || st === 'cut') && (fast || turnNo++ % (st === 'cut' ? 4 : 2) === 0 || Watch.busy() && turnNo % 3 > 0);
+    const zone = board || fast ? [0, 0, 1, 1] : hand && roi && ++since < 5 ? roi : (since = 0, st === 'other' ? [.2, .12, .6, .76] : [0, 0, 1, 1]);
+    const a = [full[0] + zone[0] * W, full[1] + zone[1] * H, zone[2] * W, zone[3] * H], g = fast ? { width: W } : grab(frame || v, z.videoWidth, z.videoHeight, a, screen ? 2560 : st === 'table' || board ? 1920 : 1500, G), k = zone[2] * W / g.width;
+    let b; try { b = fast ? await quick(frame || v, W, H) : await see(g, screen && zone !== roi ? 1600 : st === 'table' || board ? 1120 : st === 'other' || st === 'dora' ? 480 : zone === roi ? 960 : 800); if (screen && !fast && Fast.ready && zone !== roi) await Fast.check(g, 1600, b).catch(Fast.drop); fails = 0; }
+    catch (e) { console.error(e); if (fast) { Fast.drop(); Fast.load(); return; } if (++fails > 2 || e.message === 'stuck') { status('辨識卡住了，正在自動重新啟動…', true); await revive().catch(() => {}); fails = 0; } return wait(400); }
     if (my !== tok || st !== stage() || pick || claim && !claim.auto) return;
     const c = { width: W, height: H }; for (const q of b) { q.x = q.x * k + zone[0] * W; q.y = q.y * k + zone[1] * H; q.w *= k; q.l *= k; }
     now = null; boxesNow = b;
@@ -94,12 +95,19 @@ const Live = (() => {
     }
     ({ mine, cut: play, draw: play, other: play, table, dora })[st](b, c, st);
     if (board && now) look(b, c, st);
+    if (fast) return nap(Math.max(8, 120 - (performance.now() - t0)));
     await nap(Math.min(400, 30 + (performance.now() - t0) * .2));         // 留一點空檔，手機比較不燙
+  }
+
+  // 畫面完全沒變時沿用上一次的結果
+  async function quick(src, W, H) {
+    if (src !== frame || last?.src !== src || last.W !== W) last = { src, W, b: await Fast.see(src, W, H, 1600) };
+    return last.b.map(q => ({ ...q }));
   }
 
   /* ---------- 看牌桌：別人打了什麼 ---------- */
   function look(b, c, st) {
-    const at = performance.now(), news = Watch.see(b, now.own, c.width, c.height); expect = expect.filter(q => at - q.at < 20000); absorbed = absorbed.filter(q => at - q.at < 12000);
+    const at = performance.now(), news = Watch.see(b, now.own, c.width, c.height, screen); expect = expect.filter(q => at - q.at < 20000); absorbed = absorbed.filter(q => at - q.at < 12000);
     for (const e of news) {
       const i = expect.findIndex(q => q.t === e.t); if (i >= 0) { expect.splice(i, 1); continue; }         // 我剛打的那張
       if (st !== 'draw' || stage() !== 'draw' || Page.rin() === 1 || now.lost.includes(e.t)) { absorbed.push({ t: e.t, at }); continue; }
@@ -110,9 +118,12 @@ const Live = (() => {
     for (const m of Page.hand().melds) if (!now.p.shown.some(s => s.t === m.t && (s.k === 'chi') === (m.k === 'chi'))) { const ts = Engine.meldTiles(m); if (ts.every(t => n[t] >= (m.k === 'chi' ? 1 : 3))) ts.forEach(t => { if (n[t]) n[t]--; }); }
     if (Page.observe(n) && !pick && !claim) refresh();
   }
+  // 同一手牌、同一張只算一次，提示才會馬上出來
+  let memo = { key: '', m: new Map() };
+  function calls(t, left = Page.left()) { const key = JSON.stringify(Page.hand()) + !!Page.isRiichi?.(), k = t + '-' + left; if (memo.key !== key) memo = { key, m: new Map() }; if (!memo.m.has(k)) memo.m.set(k, Page.claim(t, left)); return memo.m.get(k); }
   const sent = t => { const i = absorbed.findIndex(q => q.t === t); if (i >= 0) absorbed.splice(i, 1); else expect.push({ t, at: performance.now() }); };
   function hear(e, at) {
-    Page.setLeft(e.who === '' || e.who === '上家'); heard = { t: e.t, at }; const L = Page.claim(e.t);
+    Page.setLeft(e.who === '' || e.who === '上家'); heard = { t: e.t, at }; const L = calls(e.t);
     if (L.some(q => q.k !== 'pass')) { claim = { t: e.t, red: e.red, p: 1, f: null, auto: true, who: e.who }; flash(`${e.who || '別人'}打 ${tileName(e)}`); }
     else { claim = null; news = `${e.who || '別人'}打 ${tileName(e)}，不能吃碰`; }
     render();
@@ -180,14 +191,16 @@ const Live = (() => {
         if (key === '0-0' && !r.up.length) { stuck = 0; setOffer(null); const k = Watch.size(); return status(Page.rin() === 1 ? '等你補牌。手牌保持在畫面裡就好' : k ? `正在看牌桌（${k} 張），有人打牌會告訴你能不能碰` : '只看到你的手牌。把整張牌桌放進畫面，才能提示碰槓'); }
         if (key === '1-1' && !edge && !r.up.length && !canAdd(r, lost[0])) { if (n >= 6) { const q = at(got[0]); Page.drawn(q.t, q.red); src.push(q); Page.out(lost[0]); sent(lost[0]); flash(`你摸 ${tileName(q)}，打 ${nm(lost[0])}`); drew = null; return reset(); } return status('手牌有變，確認中'); }
       }
+      // 手牌幾乎全換了：新的一局
+      if (screen && !edge && n > 4 && lost.length > 3 && lost.length >= sum(Page.hand().c) * .6 && r.own.filter(q => q.line !== false).length >= base() - 1) { act.new(); news = '新的一局'; return render(); }
       if (!edge) {
         const all = guess(r, st), seen = r.fresh.length + r.up.length > 0; let o = all.filter(q => agrees(q, r));
         // 剛才看到別人打哪張，就知道是吃碰哪張；一對牌一起不見，也只可能是碰
         const h = heard && performance.now() - heard.at < 30000 ? heard.t : -1, by = o.filter(q => q.do[0][0] === 'call' && q.do[0][3] === h), one = by.length > 1 ? by.filter(q => !q.do.some(s => s[0] === 'out' && s[1] === h)) : by;
-        if (one.length === 1) o = [{ ...one[0], sure: true }]; else if (o.length === 1 && lost.length === 2 && !got.length && n > 7) o[0].sure = true;
+        if (one.length === 1) o = [{ ...one[0], sure: true }]; else if (o.length === 1 && n > 6) o[0].sure = true;
         if (o.length === 1 && (seen || o[0].sure)) { if (n >= (o[0].do.some(s => s[1] === 'add') ? 6 : 4)) return happen(o[0], at); return status(`${o[0].text}？確認中`); }
         const l = o.length ? o : all;
-        if (l.length) { if (n < 4) return status('手牌有變，確認中'); setOffer({ key: 'call' + l.map(q => q.text).join(), html: `<p>${lost.length ? `少了 ${lost.map(nm).join('、')}` : ''}${got.length ? `${lost.length ? '，' : ''}多了 ${got.map(nm).join('、')}` : ''}。剛才是哪一種？</p>` + l.map((q, i) => btn('called', q.text, i)).join(''), run: i => happen(l[i], at) }); return status(''); }
+        if (l.length) { if (n < (screen ? 8 : 4)) return status('手牌有變，確認中'); setOffer({ key: 'call' + l.map(q => q.text).join(), html: `<p>${lost.length ? `少了 ${lost.map(nm).join('、')}` : ''}${got.length ? `${lost.length ? '，' : ''}多了 ${got.map(nm).join('、')}` : ''}。剛才是哪一種？</p>` + l.map((q, i) => btn('called', q.text, i)).join(''), run: i => happen(l[i], at) }); return status(''); }
       }
       if (n >= 7 && !edge && fits(r.p.n) && !forced.length && !blind.length && !r.fresh.some(m => m.b.some(q => q.small))) return take(r.p, r.boxes, '手牌和剛才不同，已重新讀取');
       // 一直對不起來就讓你決定，不要卡在這裡
@@ -316,7 +329,8 @@ const Live = (() => {
     const a = Page.advice(), wrong = drew ? btn('wrong', '進牌認錯了') + (drew.t < 34 && mayCall(drew.t) ? btn('notdrawn', '不是摸的，是吃碰') : '') : '', K = a.kongs || [], best = K[0]?.best ? K[0] : null;
     if (a.win) return `<div class="lhero"><div><strong>${a.title}</strong><p>${a.text}</p></div></div><div class="row">${btn('score', '去算' + Page.unit, '', 'main')}${wrong}</div>`;
     const kong = q => btn('kong', `已${q.word}${q === best ? '' : `　${q.pct}`}`, `${q.k},${q.t}`, q === best ? 'main' : ''), others = K.filter(q => q !== best);
-    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong><p>${gain('不槓', a.win1, best.word, best.win)}</p><p>${best.info}</p></div></div><div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">不槓就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`;
+    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong><p>${gain('不槓', a.win1, best.word, best.win)}</p><p>${best.info}</p></div></div>${screen ? `<p class="soft">不槓就打 ${nm(a.id)}</p><div class="row">${wrong}</div>` : `<div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">不槓就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`}`;
+    if (screen && !a.riichi) return `<div class="lhero"><span class="t big">${pic(a.id)}</span><div><strong>打 ${nm(a.id)}</strong><p>${a.text}</p></div></div>${a.alts.length ? `<p class="soft">其次：${a.alts.map(q => `${nm(q.id)} ${q.pct}`).join('、')}</p>` : ''}${others.map(q => `<p class="soft">不要${q.word.slice(0, 2)}：${gain('不槓', a.win1, q.word, q.win)}</p>`).join('')}${wrong ? `<div class="row">${wrong}</div>` : ''}`;
     return `<div class="lhero"><span class="t big">${pic(a.id)}</span><div><strong>${a.riichi?.go ? '立直，' : ''}打 ${nm(a.id)}</strong><p>${a.text}</p></div></div><div class="row">${a.riichi ? btn('riichi', `已立直，打 ${nm(a.id)}`, a.id, a.riichi.go ? 'main' : '') : ''}${btn('out', a.riichi ? `打 ${nm(a.id)}，不立直` : `已打出 ${nm(a.id)}`, a.id, a.riichi?.go ? '' : 'main')}${wrong}</div>${a.alts.length ? `<div class="row"><span class="soft">我打了別張</span>${a.alts.map(q => btn('out', `${mini(q.id)}${q.pct}`, q.id)).join('')}</div>` : ''}${others.length ? `<div class="row"><span class="soft">也可以槓，但勝率沒有比較高</span>${others.map(kong).join('')}</div>` : ''}`;
   }
   const mayCall = t => { const c = Page.hand().c, n = i => i >= 0 && i < 27 && (i / 9 | 0) === (t / 9 | 0) && c[i] > 0; return c[t] > 2 || t < 27 && (n(t - 2) && n(t - 1) || n(t - 1) && n(t + 1) || n(t + 1) && n(t + 2)); };
@@ -326,9 +340,14 @@ const Live = (() => {
   const p1 = v => `${Math.max(v > 0 ? 1 : 0, Math.round(v * 100))}%`;
   function gain(a, x, b, y) { const d = Math.round(y * 100) - Math.round(x * 100); return `${a} ${p1(x)} → <b class="${y > x ? 'up' : 'down'}">${b} ${p1(y)}</b>（${d ? `${d > 0 ? '+' : '−'}${Math.abs(d)}%` : '差不多'}）`; }
   function claimCard() {
-    const r = Page.claim(claim.t), best = r[0], pass = r.find(q => q.k === 'pass'), can = r.filter(q => q.k !== 'pass' && q.k !== 'win'), kinds = [...new Set(can.map(q => q.word[0]))].join('、');
+    const r = calls(claim.t), best = r[0], pass = r.find(q => q.k === 'pass'), can = r.filter(q => q.k !== 'pass' && q.k !== 'win'), kinds = [...new Set(can.map(q => q.word[0]))].join('、');
     const head = best.k === 'win' ? best.word + '！' : best.k !== 'pass' ? `建議${best.word}` : can.length ? `可以${kinds}，但不建議` : '不能吃碰', who = claim.auto ? `${claim.who || '別人'}打 ${tileName(claim)}。` : '';
     const line = q => `<p>${gain('不叫', pass.win, q.word, q.win)}</p>`;
+    // 自動看到的：直接給答案，不用按。你碰了、沒碰，鏡頭都會自己看
+    if (claim.auto) {
+      const call = best.k !== 'pass', words = { win: best.word, pon: '碰', kong: '槓', chi: best.word }, more = can.filter(q => q !== best);
+      return `<div class="lhero call-now${call ? ' go' : ''}"><span class="t big">${pic(claim.red ? 42 + (claim.t - 4) / 9 : claim.t)}</span><div><strong>${call ? words[best.k] + '！' : `不要${kinds}`}</strong><p>${who}${best.k === 'win' ? best.info : ''}</p>${best.k === 'win' ? '' : (call ? [best] : can).map(line).join('')}${call && best.k !== 'win' ? `<p>${best.info}</p>` : ''}</div></div>${call && best.k !== 'win' ? more.map(q => `<p class="soft">${gain('不叫', pass.win, q.word, q.win)}</p>`).join('') : ''}<div class="row">${best.k === 'win' ? btn('claim', best.done, 0, 'main') : ''}${btn('reclaim', '認錯了')}</div>`;
+    }
     return `<div class="lhero"><span class="t big">${pic(claim.red ? 42 + (claim.t - 4) / 9 : claim.t)}</span><div><strong>${head}</strong>${best.k === 'win' ? `<p>${who}${best.info}</p>` : `<p>${who}${can.length ? '勝率比較：' : ''}</p>` + can.map(line).join('')}</div></div><div class="row">${r.map((q, i) => btn('claim', q.done, i, i ? '' : 'main')).join('')}${btn('reclaim', '認錯了')}</div>${claim.t < 27 && !Page.isRiichi?.() ? leftSeg() : ''}${r.filter(q => q.k !== 'win').map(q => `<p class="soft"><b>${q.word}</b>　${q.info}</p>`).join('')}`;
   }
   /* 等牌時先列出能碰、能槓的牌：碰得到的機率、碰了勝率變多少。一張一張算，畫面不會卡 */
@@ -338,11 +357,11 @@ const Live = (() => {
     const my = hint = { key, rows: hint.rows.filter(q => Page.hand().c[q.t] > 1), done: false }, rows = [], h = Page.hand().c.slice();
     for (let t = 0; t < 34; t++) if (h[t] > 1) {
       await wait(20); if (hint !== my || stage() !== 'draw') { if (hint === my) hint = { key: '', rows: [], done: true }; return; }
-      const n = Page.appear(t); if (!n.n) continue; const L = Page.claim(t, false), pass = L.find(q => q.k === 'pass'); for (const q of L) if (q.k === 'pon' || q.k === 'kong') rows.push({ t, k: q.k, word: q.word, win: q.win, pass: pass.win, best: L[0] === q, ...n });
+      const n = Page.appear(t); if (!n.n) continue; const L = calls(t, false), pass = L.find(q => q.k === 'pass'); for (const q of L) if (q.k === 'pon' || q.k === 'kong') rows.push({ t, k: q.k, word: q.word, win: q.win, pass: pass.win, best: L[0] === q, ...n });
     }
     my.rows = rows.sort((a, b) => b.best - a.best || (b.win - b.pass) - (a.win - a.pass)); my.done = true; if ($('lcalls')) $('lcalls').innerHTML = hintRows();
   }
-  const hintRows = () => { const l = hint.rows; return `<h3>${l.length ? '別人打這些時' : hint.done ? '手上沒有能碰的牌' : '正在算能碰的牌…'}</h3>` + l.map(q => `<button class="call" data-l="heard" data-v="${q.t}">${mini(q.t)}<span><b>${q.best ? '要' : '不要'}${q.k === 'pon' ? '碰' : '槓'}</b>　${gain('不叫', q.pass, q.k === 'pon' ? '碰' : '槓', q.win)}<small>剩 ${q.n} 張，${q.k === 'pon' ? '碰' : '槓'}得到約 ${p1(q.p)}</small></span></button>`).join(''); };
+  const hintRows = () => { const l = hint.rows; return `<h3>${l.length ? '別人打這些時' : hint.done ? '手上沒有能碰的牌' : '正在算能碰的牌…'}</h3>` + l.map(q => `<div class="call">${mini(q.t)}<span><b>${q.best ? '要' : '不要'}${q.k === 'pon' ? '碰' : '槓'}</b>　${gain('不叫', q.pass, q.k === 'pon' ? '碰' : '槓', q.win)}<small>剩 ${q.n} 張，${q.k === 'pon' ? '碰' : '槓'}得到約 ${p1(q.p)}</small></span></div>`).join(''); };
   function refresh() { if ($('lwait') && stage() === 'draw') { $('lwait').textContent = waitText(); hints(); } }
   const picker = () => `<strong>${{ hand: `${nm(pick.f?.id ?? 0)} 認錯了？選正確的牌`, draw: '進的是哪一張？', other: '別人打了哪一張？', add: '補哪一張？' }[pick.kind]}</strong>${palette()}<div class="row">${pick.kind === 'hand' ? (Page.count() === base() + 1 ? btn('out', `打出 ${nm(pick.f.id)}`, pick.f.id) : '') + btn('del', '刪除這張') : ''}${btn('cancel', '取消')}</div>`;
   const real = id => id > 41 ? (id - 42) * 9 + 4 : id;
@@ -370,7 +389,7 @@ const Live = (() => {
   });
   const act = {
     pip: () => float().catch(e => { console.error(e); pip = null; status('這個瀏覽器不能開浮動小窗，請把兩個視窗並排', true); }), shot,
-    mode: v => { news = ''; stale = null; reset(v || null); }, forget: () => { Taught.clear(); news = '已忘記你教過的牌'; render(); }, rescan: () => { news = ''; blind = []; extra = []; forced = []; reset('mine'); }, undo: () => { Page.undo(); drew = null; blind = []; extra = []; grace = null; news = '已復原'; reset(); }, new: () => { Page.clear(); src = []; forced = []; blind = []; extra = []; grace = null; expect = []; absorbed = []; heard = null; hint = { key: '', rows: [], done: true }; Watch.reset(); drew = null; news = ''; reset(); }, heard: v => ask({ t: +v, red: false, p: 1, f: null }), fix: v => offer?.run(v),
+    mode: v => { news = ''; stale = null; reset(v || null); }, forget: () => { Taught.clear(); news = '已忘記你教過的牌'; render(); }, rescan: () => { news = ''; blind = []; extra = []; forced = []; reset('mine'); }, undo: () => { Page.undo(); drew = null; blind = []; extra = []; grace = null; news = '已復原'; reset(); }, new: () => { Page.clear(); src = []; forced = []; blind = []; extra = []; grace = null; expect = []; absorbed = []; heard = null; hint = { key: '', rows: [], done: true }; Watch.reset(); drew = null; news = ''; reset(); }, fix: v => offer?.run(v),
     type: () => { pick = { kind: stage() === 'other' ? 'other' : 'draw' }; render(); }, add: () => { if (Page.sample()) Page.clear(); pick = { kind: 'add' }; render(); }, cancel: () => { pick = null; render(); },
     strip: (v, b) => { pick = { kind: 'hand', f: { id: +v, t: +b.dataset.n } }; render(); },
     out: v => { const t = real(+v); pick = null; Page.out(t, +v > 41); put(t); const i = src.findIndex(q => q.t === t); if (i >= 0) src.splice(i, 1); stale = drew ? drew.t : t; drew = null; flash(`打出 ${nm(+v)}`); reset(); },
@@ -389,7 +408,7 @@ const Live = (() => {
       const as = now?.got[0] ?? null; drawn({ t, red: id > 41, p: 1, f: null }); if (t < 34) blind.push({ t, as: as === t ? null : as });
     },
     left: v => { Page.setLeft(!!v); render(); }, reclaim: () => { claim = null; pick = { kind: 'other' }; render(); },
-    claim: v => { const q = Page.claim(claim.t)[+v], t = claim.t, red = claim.red; claim = null; if (q.k === 'win') { Page.win(t); return stop(); } if (q.k === 'pass') { Page.skip(t); news = `${nm(t)} 記到牌河`; } else { const h = Page.hand().c.slice(); Page.call(q.k, q.low, t, red); heard = null; grace = { t: minus(h, Page.hand().c), till: performance.now() + 9000 }; news = q.word + rinNote(); } drew = null; reset(null); },
+    claim: v => { const q = calls(claim.t)[+v], t = claim.t, red = claim.red; claim = null; if (q.k === 'win') { Page.win(t); return stop(); } if (q.k === 'pass') { Page.skip(t); news = `${nm(t)} 記到牌河`; } else { const h = Page.hand().c.slice(); Page.call(q.k, q.low, t, red); heard = null; grace = { t: minus(h, Page.hand().c), till: performance.now() + 9000 }; news = q.word + rinNote(); } drew = null; reset(null); },
     take: () => { flash(Page.setTable(shown)); reset(); }, score: () => { Page.score(); stop(); },
     part: () => offer?.run(), called: v => offer?.run(+v), top: v => offer?.run(v),
   };

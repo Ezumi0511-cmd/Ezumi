@@ -42,29 +42,59 @@ const mini = t => `<span class="s" role="img" aria-label="${nm(t)}">${pic(t)}</s
 /* ---------- 辨識（全部在本機，優先在背景執行） ---------- */
 let ready = false, worker = null, seq = 0;
 const jobs = new Map(), wait = ms => new Promise(r => setTimeout(r, ms));
-const ask = (m, tr = []) => new Promise((ok, no) => { const id = ++seq; jobs.set(id, { ok, no }); worker.postMessage({ id, ...m }, tr); });
+const ask = (m, tr = [], w = worker) => new Promise((ok, no) => { const id = ++seq; jobs.set(id, { ok, no, w }); w.postMessage({ id, ...m }, tr); });
+const within = (p, ms) => { let z; return Promise.race([p, new Promise((_, no) => { z = setTimeout(() => no(Error('stuck')), ms); })]).finally(() => clearTimeout(z)); };
+function hire(url) {
+  const w = new Worker(url), fail = e => { for (const [id, j] of jobs) if (j.w === w) { jobs.delete(id); j.no(e); } };
+  w.onmessage = ({ data: d }) => { const j = jobs.get(d.id); jobs.delete(d.id); if (j) d.err ? j.no(Error(d.err)) : j.ok(d.boxes); };
+  w.onerror = e => fail(Error(e.message || 'worker')); w.quit = () => { w.terminate(); fail(Error('restart')); }; return w;
+}
 async function loadModel() {
   if (window.Worker && window.OffscreenCanvas) try {
-    worker = new Worker('worker.js');
-    worker.onmessage = ({ data: d }) => { const j = jobs.get(d.id); jobs.delete(d.id); if (j) d.err ? j.no(Error(d.err)) : j.ok(d.boxes); };
-    worker.onerror = e => { for (const j of jobs.values()) j.no(Error(e.message || 'worker')); jobs.clear(); };
-    return await Promise.race([ask({}), wait(40000).then(() => { throw Error('timeout'); })]);
-  } catch { worker?.terminate(); worker = null; jobs.clear(); }
+    worker = hire('worker.js'); return await within(ask({}), 40000);
+  } catch { worker?.quit(); worker = null; }
   await Recog.load();
 }
 // 背景辨識沒回應（手機記憶體不足時會被系統關掉）：整個重開
 let reviving = null;
-const revive = () => reviving ??= (async () => { worker?.terminate(); worker = null; for (const j of jobs.values()) j.no(Error('restart')); jobs.clear(); try { await loadModel(); } finally { reviving = null; } })();
+const revive = () => reviving ??= (async () => { worker?.quit(); worker = null; try { await loadModel(); } finally { reviving = null; } })();
 async function see(c, side) {
   let b;
   if (worker) {
-    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height); let z;
-    try { b = await Promise.race([ask({ px: d.data.buffer, w: c.width, h: c.height, side }, [d.data.buffer]), new Promise((_, no) => { z = setTimeout(() => no(Error('stuck')), 15000); })]); } finally { clearTimeout(z); }
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+    b = await within(ask({ px: d.data.buffer, w: c.width, h: c.height, side }, [d.data.buffer]), 15000);
   }
   else b = await Recog.run(c, side);
-  for (const q of b) { if (!Page.flowers) { q.P[42] += q.P.subarray(34, 42).reduce((x, y) => x + y, 0) * .5; q.P.fill(0, 34, 42); } Taught.apply(q); Recog.label(q); }
+  return tidy(b);
+}
+function tidy(b) {  for (const q of b) { if (!Page.flowers) { q.P[42] += q.P.subarray(34, 42).reduce((x, y) => x + y, 0) * .5; q.P.fill(0, 34, 42); } Taught.apply(q); Recog.label(q); }
   return b;
 }
+
+/* 電腦版：用顯示卡辨識，快很多。第一次要下載，下載好之前、或這台電腦不支援時，照舊用 CPU */
+const Fast = (() => {
+  let w = null, busy = false, tries = 0, ok = false;
+  async function load() {
+    if (w || busy || tries > 2 || !navigator.gpu || !window.Worker || !window.OffscreenCanvas) return; busy = true; tries++; let n = null;
+    try {
+      const a = await navigator.gpu.requestAdapter(); if (!a || a.isFallbackAdapter || a.info?.isFallbackAdapter) { tries = 9; return; }
+      n = hire('worker.js'); if (await within(ask({ gpu: true }, [], n), 300000) > 400) { n.quit(); tries = 9; return; }      // 沒有比較快就不用
+      w = n; ok = false;
+    } catch (e) { console.warn(e); n?.quit(); } finally { busy = false; }
+  }
+  // 整個畫面直接交給背景程式，不經過這一頁
+  async function see(src, W, H, side) {
+    const k = Math.min(1, 2560 / Math.max(W, H)), z = [Math.round(W * k), Math.round(H * k)], img = window.VideoFrame && src instanceof VideoFrame ? src.clone() : await createImageBitmap(src);
+    const b = await within(ask({ img, w: z[0], h: z[1], side }, [img], w), 8000); for (const q of b) { q.x /= k; q.y /= k; q.w /= k; q.l /= k; } return tidy(b);
+  }
+  // 第一次用之前和 CPU 的結果對照，有些顯示卡驅動會算錯
+  async function check(c, side, b) {
+    if (b.length < 6) return; const r = await see(c, c.width, c.height, side), same = b.filter(p => r.some(q => q.t === p.t && Math.hypot(q.x - p.x, q.y - p.y) < .5 * p.w)).length;
+    if (same >= b.length * .8 && r.length < b.length * 1.3 + 2) ok = true; else { console.warn('gpu', same, b.length, r.length); tries = 9; drop(); }
+  }
+  function drop() { w?.quit(); w = null; ok = false; }
+  return { load, see, check, drop, get on() { return ok; }, get ready() { return !!w; } };
+})();
 
 // 你更正過的牌：記住它的特徵，下次看到很像的就照你說的認
 const Taught = {

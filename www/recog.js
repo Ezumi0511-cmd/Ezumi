@@ -4,13 +4,13 @@ const Recog = (() => {
   let det, cls, loading;
   const base = typeof document === 'undefined' ? self.location.href : document.baseURI;
   const bytes = async u => { const r = await fetch(u); if (!r.ok && r.status !== 0) throw Error(u); return new Uint8Array(await r.arrayBuffer()); };
-  function load() {
+  function load(gpu = false) {                     // gpu：電腦版用顯示卡算，手機用 CPU
     return loading ??= (async () => {
       ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error';
       ort.env.wasm.wasmPaths = new URL('ort/', base).href;
-      const [w, d, c] = await Promise.all(['ort/ort-wasm-simd-threaded.wasm', 'model/det.onnx', 'model/cls.onnx'].map(bytes));
+      const [w, d, c] = await Promise.all([`ort/ort-wasm-simd-threaded${gpu ? '.asyncify' : ''}.wasm`, 'model/det.onnx', 'model/cls.onnx'].map(bytes));
       ort.env.wasm.wasmBinary = w.buffer;
-      const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+      const o = { executionProviders: [gpu ? 'webgpu' : 'wasm'], graphOptimizationLevel: 'all' };
       det = await ort.InferenceSession.create(d, o); cls = await ort.InferenceSession.create(c, o);
     })().catch(e => { loading = null; throw e; });
   }
@@ -47,18 +47,23 @@ const Recog = (() => {
     return keep;
   }
   // 赤五：五筒五條看整張圖案是不是幾乎全紅；五萬的「萬」本來就是紅的，所以上下兩半都要紅（不受牌顛倒影響）
-  function redFive(d, o, t) {
-    const n = CW * CH, white = [0, 1, 2].map(k => { const v = Array.from(d.subarray(o + k * n, o + k * n + n)).sort((a, b) => a - b); return Math.max(.15, v[n * .85 | 0]); });
+  // 回傳 [五萬, 五筒, 五條] 是不是紅的
+  const lv = new Uint32Array(256);
+  function redFive(d, o) {
+    const n = CW * CH, white = [0, 1, 2].map(k => {                       // 第 85% 亮的值當作白色（像素只有 256 階，用計數不必排序）
+      lv.fill(0); for (let i = o + k * n, e = i + n; i < e; i++) lv[Math.round(d[i] * 255)]++;
+      let left = (n * .85 | 0) + 1, v = 0; while ((left -= lv[v]) > 0) v++; return Math.max(.15, v / 255);
+    });
     const part = (y0, y1) => {
       let ink = 0, red = 0;
       for (let y = CH * y0 | 0; y < CH * y1; y++) for (let x = CW * .2 | 0; x < CW * .8; x++) {
-        const [r, g, b] = [0, 1, 2].map(k => d[o + k * n + y * CW + x] / white[k]);
+        const i = o + y * CW + x, r = d[i] / white[0], g = d[i + n] / white[1], b = d[i + 2 * n] / white[2];
         if (Math.min(r, g, b) > .72) continue;
         ink++; if (r - Math.max(g, b) > .16) red++;
       }
       return ink > 20 ? red / ink : 0;
     };
-    return t === 4 ? Math.min(part(.1, .4), part(.6, .9)) > .62 : part(.1, .9) > .72;
+    const all = part(.1, .9) > .72; return [Math.min(part(.1, .4), part(.6, .9)) > .62, all, all];
   }
   // 逐張轉正裁切；正放與倒放各算一次取平均。turn：改用轉 90 度的方向（牌被壓扁時長短邊會看反）
   async function read(img, k, boxes, turn) {
@@ -67,19 +72,18 @@ const Recog = (() => {
       const part = boxes.slice(s, s + N), buf = new Float32Array(part.length * 2 * 3 * m);
       part.forEach((b, i) => {
         const a = b.a + (turn ? Math.PI / 2 : 0), w = turn ? b.l : b.w, l = turn ? b.w : b.l;
-        for (let f = 0; f < 2; f++) {
-          x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#777'; x.fillRect(0, 0, CW, CH);
-          x.translate(CW / 2, CH / 2); x.scale(CW / (w * k * 1.03), CH / (l * k * 1.03)); x.rotate(-(a - Math.PI / 2) + f * Math.PI);
-          x.drawImage(img, -b.x * k, -b.y * k);
-          chw(x.getImageData(0, 0, CW, CH).data, buf, (i * 2 + f) * 3 * m, m);
-        }
+        x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#777'; x.fillRect(0, 0, CW, CH);
+        x.translate(CW / 2, CH / 2); x.scale(CW / (w * k * 1.03), CH / (l * k * 1.03)); x.rotate(-(a - Math.PI / 2));
+        x.drawImage(img, -b.x * k, -b.y * k);
+        const p = i * 6 * m; chw(x.getImageData(0, 0, CW, CH).data, buf, p, m);
+        for (let q = 0; q < 3; q++) for (let j = 0; j < m; j++) buf[p + (3 + q) * m + j] = buf[p + (q + 1) * m - 1 - j];      // 倒放：整張反過來
       });
       const r = await cls.run({ x: new ort.Tensor('float32', buf, [part.length * 2, 3, CH, CW]) }), o = r.y.data, F = r.f.data, d = F.length / part.length / 2;
       part.forEach((b, i) => {
         const P = new Float32Array(43), f = new Float32Array(d);
         for (let q = 0; q < 2; q++) { const v = o.subarray((i * 2 + q) * 43, (i * 2 + q + 1) * 43), mx = Math.max(...v); let z = 0; for (const u of v) z += Math.exp(u - mx); v.forEach((u, j) => P[j] += Math.exp(u - mx) / z / 2); for (let j = 0; j < d; j++) f[j] += F[(i * 2 + q) * d + j]; }
         const z = Math.hypot(...f); for (let j = 0; j < d; j++) f[j] /= z;
-        out.push({ P, f, red: [4, 13, 22].map(t => redFive(buf, i * 2 * 3 * m, t)) });
+        out.push({ P, f, red: redFive(buf, i * 2 * 3 * m) });
       });
     }
     return out;

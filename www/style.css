@@ -116,3 +116,4 @@ dialog[open]{display:flex;flex-direction:column}
 @media(prefers-reduced-motion:no-preference){.t{transition:transform .12s}}
 nav.seg a{min-height:36px;padding:4px 12px;border-radius:10px;display:flex;align-items:center;color:var(--ink);text-decoration:none;font-weight:500}
 nav.seg a[aria-current]{background:var(--ivory);color:var(--tile);font-weight:700}
+.call-now{border-radius:14px;padding:12px;background:#0004}.call-now.go{background:var(--gold);color:#1a1200}.call-now strong{font-size:40px!important}.call-now.go .up,.call-now.go .down{color:inherit}
