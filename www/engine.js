@@ -10,8 +10,8 @@ const Engine = (() => {
   const memo = new Map();
   // mode：n 一般、p 只准刻子、y 每組都要帶么九（日麻的全帶）
   function suitTable(c, lim, o, mode = 'n') {
-    let key = mode;
-    for (let i = 0; i < 9; i++) key += c[o + i] + '' + lim[o + i];
+    let key = mode === 'n' ? 0 : mode === 'p' ? 1 : 2;       // 用數字當鍵，比字串快很多
+    for (let i = 0; i < 9; i++) key = key * 25 + c[o + i] * 5 + lim[o + i];
     const hit = memo.get(key);
     if (hit) return hit;
     const at = (a, b, m, p) => ((a * 5 + b) * 6 + m) * 2 + p;
@@ -38,7 +38,10 @@ const Engine = (() => {
     memo.set(key, out);
     return out;
   }
+  const memoH = new Map();
   function honorTable(c, lim) {
+    let key = 0; for (let i = 27; i < 34; i++) key = key * 25 + c[i] * 5 + lim[i];
+    const hit = memoH.get(key); if (hit) return hit;
     let cur = new Uint8Array(12).fill(INF);
     cur[0] = 0;
     for (let i = 27; i < 34; i++) {
@@ -51,6 +54,8 @@ const Engine = (() => {
       }
       cur = nxt;
     }
+    if (memoH.size > 30000) memoH.clear();
+    memoH.set(key, cur);
     return cur;
   }
   function join(x, y) {
@@ -171,6 +176,8 @@ const Engine = (() => {
         }
       }
     }
+    // 上面只算自己摸牌；fit 是模擬牌局量出來的校正（之後還能吃碰、換牌型）
+    const k = opt.fit?.[r.need]; if (k) { r.win = 1 - (1 - r.win) ** k; r.extra = 1 - (1 - r.extra) ** k; }
     return r;
   }
   function accepts1(c, rem, sets, opt) { return need(c, limits(c, rem), sets, opt) === 1 ? accepts(c, rem, sets, opt) : null; }
@@ -200,7 +207,7 @@ const Engine = (() => {
   }
   // 槓完：先補一張，再打一張
   function afterKong(d, ms, seen, opt) {
-    const o = opt.make ? { ...opt, fn: opt.make(ms) } : opt, rem = remain(d, ms, seen), r = assess(d, rem, SETS - ms.length, o), [U] = turns(rem, o);
+    const o = opt.make ? { ...opt, fn: opt.make(ms), fit: opt.fitOf?.(ms) } : opt, rem = remain(d, ms, seen), r = assess(d, rem, SETS - ms.length, o), [U] = turns(rem, o);
     r.win = Math.min(.99, r.extra + (1 - r.count / U) * r.win); return r;
   }
   // 自己的回合能不能槓：手上有四張（暗槓），或碰過又拿到第四張（加槓）
@@ -225,7 +232,7 @@ const Engine = (() => {
     const tryMeld = (k, low, use) => {
       const d = c.slice();
       for (const u of use) if (--d[u] < 0) return;
-      const ms = [...melds, { k, t: low }], o = opt.make ? { ...opt, fn: opt.make(ms), ban: k === 'chi' ? [t, low === t ? t + 3 : low + 2 === t ? t - 3 : t].filter(x => x >= 0 && (x / 9 | 0) === (t / 9 | 0)) : [t] } : opt;
+      const ms = [...melds, { k, t: low }], o = opt.make ? { ...opt, fn: opt.make(ms), fit: opt.fitOf?.(ms), ban: k === 'chi' ? [t, low === t ? t + 3 : low + 2 === t ? t - 3 : t].filter(x => x >= 0 && (x / 9 | 0) === (t / 9 | 0)) : [t] } : opt;
       if (k === 'kong') out.push({ k, low, ...afterKong(d, ms, seen, opt) });
       else { const b = discards(d, ms, seen, o, value && value(ms))[0]; if (b) out.push({ k, low, ...b, cut: b.t }); }
     };
@@ -387,5 +394,5 @@ const Engine = (() => {
     if (x.dealer === 'me') return [{ ...row('三家各付', true), times: 3 }];
     return [{ ...row('莊家', true), times: 1 }, { ...row('兩位閒家各付', false), times: 2 }];
   }
-  return { assess, chance, appear, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, kongs, routes, score, payments, total, meldTiles, decompose };
+  return { assess, chance, turns, appear, name, HON, FLO, RULES, need, remain, limits, accepts, discards, claims, kongs, routes, score, payments, total, meldTiles, decompose };
 })();

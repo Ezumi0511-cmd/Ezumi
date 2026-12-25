@@ -54,10 +54,13 @@ const Riichi = (() => {
   }
   const needFn = (melds, x) => isClosed(melds) ? (c, lim) => closedNeed(c, lim, melds) : (c, lim) => openNeed(c, lim, melds, x);
 
+  // 和牌率校正：1,700 局模擬裡「引擎預估」與「實際和牌」的差距，依門清／已有役／還沒有役、還差幾張
+  const FIT = { closed: [0, 0, 1.15, 1.56, 1.23, 1.23], yaku: [0, 0, 1.86, 2.35, 2.14], none: [0, 0, 2.02, 2.23, 1.04] };
+  const fitOf = (melds, x) => FIT[isClosed(melds) ? 'closed' : melds.some(m => m.k !== 'chi' && yakuhai(x).includes(m.t)) ? 'yaku' : 'none'];
   // 給 engine.js 的設定。mine：自己打過的牌（振聽）；keep：同機率時要留的牌
   function options(melds, x, mine, keep) {
     return {
-      total: SETS, out: 53, keep, make: ms => needFn(ms, x), fn: needFn(melds, x),
+      total: SETS, out: 53, keep, make: ms => needFn(ms, x), fn: needFn(melds, x), fitOf: ms => fitOf(ms, x), fit: fitOf(melds, x),
       ron: (c, list) => mine && list.some(a => mine[a.t]) ? 1 : 2.05          // 振聽只能自摸
     };
   }
@@ -182,5 +185,5 @@ const Riichi = (() => {
     else { const p = f(b * 2) + 100 * h, q = f(b) + 100 * h; sum = p + 2 * q; rows = [['莊家付', p], ['兩位閒家各付', q]]; }
     return { rows, points: sum, total: sum + 1000 * (x.sticks || 0) };
   }
-  return { SETS, name, isYao, isClosed, doraOf, needFn, needPairs, needKokushi, openNeed, options, routes, score, payments, yakuhai };
+  return { SETS, name, isYao, isClosed, doraOf, forced, missing, simpleLim, needFn, needPairs, needKokushi, openNeed, options, routes, score, payments, yakuhai };
 })();

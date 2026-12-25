@@ -346,9 +346,10 @@ const Bot = {
   // 鏡頭在牌桌上看到的張數：只增加，不會超過剩下的張數。free：手動選的牌一定算數，和看到的張數衝突就讓它
   observe(c) { let ch = false; if (!S.g.sample) c.forEach((n, t) => { const v = Math.min(n, usedOf(t) + S.g.seen[t]); if (v > S.g.seen[t]) { S.g.seen[t] = v; ch = true; } }); if (ch) save(); return ch; },
   // 電腦版：手牌和吃碰已經分好
-  make(hand, melds) { const g = fresh(); g.melds = melds.map(({ k, t }) => ({ k, t })); for (const b of hand) { if (b.t > 33) g.fl[b.t - 34] = true; else { g.c[b.t]++; g.last = b.t; } } return { g, hand, n: E.total(g.c, g.melds) }; },
+  // blank：看不清楚的張數，先放一張湊不起來的字牌，也不會叫你打它
+  make(hand, melds, blank = 0) { const g = fresh(); g.melds = melds.map(({ k, t }) => ({ k, t })); for (const b of hand) { if (b.t > 33) g.fl[b.t - 34] = true; else { g.c[b.t]++; g.last = b.t; } } g.blank = []; for (let t = 30; t < 61 && g.blank.length < blank; t++) { const q = t > 33 ? t - 34 : t; if (!g.c[q] && !g.melds.some(m => E.meldTiles(m).includes(q))) { g.c[q]++; g.blank.push(q); } } return { g, hand, n: E.total(g.c, g.melds) }; },
   // 電腦版：桌上看得到的牌整批換成這一刻的
-  look(seen, mine) { const g = S.g; g.seen = seen.map((n, t) => Math.max(0, Math.min(n + mine[t], 4 - g.c[t]))); },
+  look(seen, mine) { const g = S.g; g.seen = seen.map((n, t) => Math.max(0, Math.min(n + mine[t], 4 - g.c[t]))); for (const t of g.blank || []) g.seen[t] = 4 - g.c[t]; },
   free: t => { if (t < 34 && usedOf(t) < 1 && S.g.seen[t]) S.g.seen[t]--; },
   left: () => S.left, setLeft: v => { S.left = v; save(); }, skip: t => { if (usedOf(t) > 0) change(g => { g.seen[t]++; }); },
   win: t => { S.tab = 'score'; Object.assign(S.x, { self: false }); change(g => { g.c[t]++; g.last = g.win = t; g.skip = {}; }); }, score: () => { S.tab = 'score'; S.x.self = true; S.x.kongDraw = S.g.rin === 2; S.g.win = S.g.last; },

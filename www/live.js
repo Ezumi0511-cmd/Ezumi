@@ -111,7 +111,7 @@ const Live = (() => {
     } catch (e) { console.error(e); if (Fast.on) { Fast.drop(); Fast.load(); return; } if (++fails > 2 || e.message === 'stuck') { status('辨識卡住了，正在自動重新啟動…', true); await revive().catch(() => {}); fails = 0; } return nap(400); }
     if (my !== tok) return;
     last = { src, b };
-    const r = Glance.read(b.map(q => ({ ...q })), { width: W, height: H }); overlay(r.own, W, H, r.river, r.hot); status(r.note, !!r.note);
+    const r = Glance.read(b.map(q => ({ ...q })), { width: W, height: H }, b.dealer); overlay(r.own, W, H, r.river, r.hot); status(r.note, !!r.note);
     const say = r.html.replace(/\d+%/g, ''); if (say && say !== said) { said = say; $('lbody').innerHTML = r.html; }
     const h = strip(); if (h !== shownHand) { shownHand = h; $('lstrip').innerHTML = h; }
     return nap(Math.max(8, 100 - (performance.now() - t0)));
@@ -132,7 +132,7 @@ const Live = (() => {
   }
   // 同一手牌、同一張只算一次，提示才會馬上出來
   let memo = { key: '', m: new Map() };
-  function calls(t, left = Page.left()) { const key = JSON.stringify(Page.hand()) + !!Page.isRiichi?.(), k = t + '-' + left; if (memo.key !== key) memo = { key, m: new Map() }; if (!memo.m.has(k)) memo.m.set(k, Page.claim(t, left)); return memo.m.get(k); }
+  function calls(t, left = Page.left()) { const key = JSON.stringify(Page.hand()) + !!Page.isRiichi?.() + !!Page.goal?.(), k = t + '-' + left; if (memo.key !== key) memo = { key, m: new Map() }; if (!memo.m.has(k)) memo.m.set(k, Page.claim(t, left)); return memo.m.get(k); }
   const sent = t => { const i = absorbed.findIndex(q => q.t === t); if (i >= 0) absorbed.splice(i, 1); else expect.push({ t, at: performance.now() }); };
   function hear(e, at) {
     Page.setLeft(e.who === '' || e.who === '上家'); heard = { t: e.t, at }; const L = calls(e.t);
@@ -324,7 +324,7 @@ const Live = (() => {
   const palette = () => `<div class="pal">${Page.tiles().filter(t => t < 34 || t > 41 || pick.kind !== 'hand').map(t => `<button class="t" data-l="tile" data-v="${t}" aria-label="${nm(t)}"${t === 34 || t === 42 ? ' style="grid-column-start:1"' : ''}>${pic(t)}</button>`).join('')}</div>`;
   function render() {
     $('lmodes').hidden = screen;
-    if (screen) { $('guide').hidden = true; setOffer(null); $('lfoot').innerHTML = (window.documentPictureInPicture ? btn('pip', '浮動小窗', '', 'main') : '') + btn('shot', '存訓練圖') + btn('end', '結束'); return; }
+    if (screen) { $('guide').hidden = true; setOffer(null); $('lfoot').innerHTML = (window.documentPictureInPicture ? btn('pip', '浮動小窗', '', 'main') : '') + goalBtn() + btn('shot', '存訓練圖') + btn('end', '結束'); return; }
     const st = stage(), h = Page.sample() ? { faces: [], melds: [] } : Page.faces();
     $('lmodes').innerHTML = [['', '我的牌'], ['other', '別人打的'], ['table', '牌河'], ...(Page.setDora ? [['dora', '寶牌']] : [])].map(([k, l]) => `<button data-l="mode" data-v="${k}" aria-pressed="${(mode === 'mine' ? '' : mode || '') === k}">${l}</button>`).join('');
     $('guide').hidden = !['draw', 'other', 'dora'].includes(st);
@@ -332,7 +332,7 @@ const Live = (() => {
     const top = news ? `<p class="news">${esc(news)}</p>` : '';
     $('lbody').innerHTML = pick ? picker() : claim ? claimCard() : top + ({ mine: mineCard, cut: cutCard, draw: drawCard, other: () => auto() === 'draw' ? '<strong>別人打了什麼？</strong>' + leftSeg() : `<strong>${auto() === 'cut' ? '先打出一張' : '先看你的手牌'}</strong><p>手上剛好 ${base()} 張時，才能判斷要不要吃碰。</p>`, table: () => `<strong>拍牌河</strong><p>記下已經出現的牌，剩餘張數會更準。</p><button class="main" id="ltake" data-l="take" disabled>記下這 0 張</button>`, dora: () => '<strong>拍寶牌指示牌</strong>' })[st]();
     if (claim && !claim.auto) status(''); if (st === 'draw' && !pick && !claim) hints();
-    $('lfoot').innerHTML = pick || claim && !claim.auto ? '' : (st === 'draw' || st === 'other' && auto() === 'draw' ? btn('type', '用點的') : '') + (st === 'mine' ? btn('add', '自己補一張') : btn('rescan', '重掃手牌')) + btn('undo', '復原') + btn('new', '新的一局') + (Taught.L.length ? btn('forget', `忘記教過的 ${Taught.L.length} 張`) : '');
+    $('lfoot').innerHTML = pick || claim && !claim.auto ? '' : goalBtn() + (st === 'draw' || st === 'other' && auto() === 'draw' ? btn('type', '用點的') : '') + (st === 'mine' ? btn('add', '自己補一張') : btn('rescan', '重掃手牌')) + btn('undo', '復原') + btn('new', '新的一局') + (Taught.L.length ? btn('forget', `忘記教過的 ${Taught.L.length} 張`) : '');
   }
   const leftSeg = () => `<div class="seg">${btn('left', '上家打的', 1).replace('<button', `<button aria-pressed="${Page.left()}"`)}${btn('left', '對家或下家').replace('<button', `<button aria-pressed="${!Page.left()}"`)}</div>`;
   const mineCard = () => { const n = Page.sample() ? 0 : Page.count(); return n && !fits(n) ? `<strong>${n < base() ? `還差 ${base() - n} 張` : `多了 ${n - base() - 1} 張`}</strong><p>重新對準整排牌，或點上面的牌修改。</p>` : '<strong>先看你的手牌</strong><p>整排牌放進畫面，認到就會自動繼續。</p>'; };
@@ -391,7 +391,10 @@ const Live = (() => {
   }
   // 存下這一刻的原始畫面，之後可以拿來訓練辨識
   function shot() { const v = size(), c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(frame || $('vid'), 0, 0); c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `mahjong-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); c.width = 0; status('已存到「下載」資料夾'); }); }
+  const goalBtn = () => Page.goal ? btn('goal', `打法：${Page.goal() ? '大牌' : '穩贏'}`) : '';
   const act = {
+    // 打法：穩贏或大牌（只有日麻）
+    goal: () => { Page.goal(true); said = ''; if (screen) Glance.again(); else { memo = { key: '' }; hint = { key: '', rows: [], done: false }; } render(); },
     end: () => stop(), pip: () => float().catch(e => { console.error(e); pip = null; status('這個瀏覽器不能開浮動小窗，請把兩個視窗並排', true); }), shot,
     mode: v => { news = ''; stale = null; reset(v || null); }, forget: () => { Taught.clear(); news = '已忘記你教過的牌'; render(); }, rescan: () => { news = ''; blind = []; extra = []; forced = []; reset('mine'); }, undo: () => { Page.undo(); drew = null; blind = []; extra = []; grace = null; news = '已復原'; reset(); }, new: () => { Page.clear(); src = []; forced = []; blind = []; extra = []; grace = null; expect = []; absorbed = []; heard = null; hint = { key: '', rows: [], done: true }; Watch.reset(); drew = null; news = ''; reset(); }, fix: v => offer?.run(v),
     type: () => { pick = { kind: stage() === 'other' ? 'other' : 'draw' }; render(); }, add: () => { if (Page.sample()) Page.clear(); pick = { kind: 'add' }; render(); }, cancel: () => { pick = null; render(); },

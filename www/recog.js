@@ -106,7 +106,7 @@ const Recog = (() => {
   // lit：順便找發亮的牌（電腦版），b.hot 越大越亮
   async function run(src, side, lit = false) {
     await load(); made = [];
-    try { const b = await scan(src, side); if (lit) glow(src, b); return b; } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
+    try { const b = await scan(src, side); if (lit) b.dealer = glow(src, b); return b; } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
   }
   // 遊戲會用亮綠色的框圈出能叫的那張牌：找淺綠色的線，看它圍住哪一張
   function glow(src, boxes) {
@@ -125,6 +125,22 @@ const Recog = (() => {
         else if (w / k > .9 * bw && w / k < 2.1 * bw && h / k > .6 * bh && h / k < 3 * bh && Math.abs(q.x - cx) < .35 * bw && q.y < cy + .35 * bh && q.y > cy - 1.1 * bh && (!best || e < best.e)) best = { q, e }; }
       if (best) best.q.hot = Math.max(best.q.hot || 0, n / (w + h));
     }
+    return dealer(d, W, H);
+  }
+  // 雀魂中央面板四個角寫著各家的風：莊家（東）是紅底，其他是深藍底。回傳莊家在哪：0 自己、1 下家、2 對家、3 上家
+  // 結算和大廳看不到這四格，會回傳 undefined。遊戲畫面是 16:9，視窗上方可能多一條標題列
+  const CORNER = [[.429, .476], [.571, .475], [.565, .31], [.436, .31]];
+  function dealer(d, W, H) {
+    const h = W * 9 / 16; if (H < h * .97) return undefined;
+    for (const y0 of new Set([0, Math.max(0, Math.round(H - h)), Math.max(0, Math.round((H - h) * .9))])) {
+      const f = CORNER.map(([u, v]) => {
+        let red = 0, navy = 0, n = 0, lo = 255, hi = 0;
+        for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) { const x = Math.round(W * (u + a * .0026)), y = Math.round(y0 + h * (v + b * .0032)), i = (y * W + x) * 4, R = d[i], G = d[i + 1], B = d[i + 2]; n++; lo = Math.min(lo, G); hi = Math.max(hi, G); if (R > 110 && G < 85 && B < 95) red++; else if (R < 75 && G < 75 && B > R + 12 && B < 130 && B > 40) navy++; }
+        return { red: red / n, navy: navy / n, blank: hi - lo < 14 && hi < 110 };
+      }), k = f.findIndex(q => q.red > .35);
+      if (k >= 0 && f.filter(q => q.navy > .35).length > 1) return k + (f.some(q => q.blank) ? 4 : 0);        // 三人麻將有一角是空的：加 4
+    }
+    return undefined;
   }
   async function scan(src, side = 960) {
     const all = [0, 0, src.width, src.height];

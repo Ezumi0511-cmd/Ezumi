@@ -235,7 +235,11 @@ if (native) $('off').textContent = '離線可用';
 else {
   $('install').hidden = !/iPhone|iPad/.test(navigator.userAgent) || navigator.standalone === true;
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // 有新版就自動換上：正在即時辨識時不打斷，關掉之後才重新整理。手牌都有存，不會不見
+    const old = !!navigator.serviceWorker.controller, look = r => r.update().catch(() => {}); let done = false;
+    const swap = () => { if (done) return; if ($('cam').open) return setTimeout(swap, 1500); done = true; location.reload(); };
+    if (old) navigator.serviceWorker.addEventListener('controllerchange', swap);
+    navigator.serviceWorker.register('sw.js').then(r => { document.addEventListener('visibilitychange', () => { if (!document.hidden) look(r); }); setInterval(() => look(r), 6e5); }).catch(() => {});
     navigator.serviceWorker.ready.then(() => { $('off').textContent = '離線可用'; });
   }
 }
