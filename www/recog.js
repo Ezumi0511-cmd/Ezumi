@@ -106,13 +106,26 @@ const Recog = (() => {
   // lit：順便找發亮的牌（電腦版），b.hot 越大越亮
   async function run(src, side, lit = false) {
     await load(); made = [];
-    try { const b = await scan(src, side); if (lit) b.dealer = glow(src, b); return b; } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
+    try { let b = await scan(src, side); if (lit) b = await refit(src, b); if (lit) Object.assign(b, glow(src, b)); return b; } finally { for (const c of made) if (c !== src) c.width = c.height = 0; made = []; }     // 立刻釋放，不等回收
   }
-  // 遊戲會用亮綠色的框圈出能叫的那張牌：找淺綠色的線，看它圍住哪一張
+  // 雀魂：剛打出的牌有發亮的框，會讓偵測把框看大、認不出是什麼。視角固定，牌河的牌有多大是已知的，就用正確的大小、上下各試幾個位置重切再認
+  // 每家：[左, 右, 上, 下]（16:9 畫面的比例），牌寬與牌長 = 前項 + 後項 × 高度（除以畫面寬）
+  const RIVER = [[.385, .72, .495, .725, .0254, .0096, .0138, .029], [.592, .74, .13, .52, .0132, .0175, .0291, .0227], [.28, .6, .125, .275, .0314, -.0229, .0401, -.0772], [.262, .408, .245, .62, .0127, .0193, .0308, .0185]];
+  async function refit(src, boxes) {
+    const W = src.width, H = src.height, h = W * 9 / 16; if (H < h * .97) return boxes; const y0 = Math.max(0, H - h), C = [];
+    for (const q of boxes) if (q.p < .75) RIVER.forEach(([a, b, c, d, w0, w1, l0, l1], i) => {
+      const u = q.x / W, v = (q.y - y0) / h; if (u < a || u > b || v < c || v > d) return; const w = (w0 + w1 * v) * W, l = (l0 + l1 * v) * W, up = i % 2 === 0, X = up ? w : l, Y = up ? l : w;
+      for (let y = -.72; y < .4; y += .13) { C.push({ q, s: q.s, x: q.x, y: q.y + y * Y, w, l, a: up ? Math.PI / 2 : 0 }); C.push({ q, s: q.s, x: q.x, y: q.y + y * Y, w: .74 * X, l: Y / .74, a: Math.PI / 2, turn: !up }, { q, s: q.s, x: q.x, y: q.y + y * Y, w: Y * .74, l: X / .74, a: 0, turn: up }); }
+    });
+    if (!C.length) return boxes; const use = C.filter(c => c.turn !== false).slice(0, 2 * N); (await read(src, 1, use)).forEach((r, i) => label(Object.assign(use[i], { P: r.P, f: r.f, reds: r.red })));
+    for (const q of new Set(use.map(c => c.q))) { const b = use.filter(c => c.q === q && c.t < 34).sort((a, b) => b.p - a.p)[0]; if (!b || b.p < .8 || b.p < q.p + .15) continue; const again = boxes.some(z => z !== q && z.p > .75 && Math.hypot(z.x - b.x, z.y - b.y) < .5 * b.w); boxes = boxes.filter(z => z !== q); if (!again) { delete b.q; delete b.turn; boxes.push(b); } }
+    return boxes;
+  }
+  // 遊戲會用發亮的框圈出剛打出的那張牌（顏色依造型不同，有綠有黃）：找發亮的線，看它圍住哪一張
   function glow(src, boxes) {
     const k = Math.min(1, 1280 / Math.max(src.width, src.height)), W = Math.round(src.width * k), H = Math.round(src.height * k), [, x] = canvas(W, H); x.drawImage(src, 0, 0, W, H);
     const d = x.getImageData(0, 0, W, H).data, on = new Uint8Array(W * H), S = [];
-    for (let i = 0, p = 0; p < on.length; p++, i += 4) if (d[i + 1] > 165 && d[i + 1] - d[i] > 24 && d[i + 1] - d[i + 2] > 8 && d[i + 2] > 80) on[p] = 1;
+    for (let i = 0, p = 0; p < on.length; p++, i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2]; if (g > 165 && g - r > 24 && g - b > 8 && b > 80 || g > 225 && r > 220 && g - b > 28 && b > 110 && Math.abs(r - g) < 20) on[p] = 1; }
     for (let p = 0; p < on.length; p++) if (on[p] === 1) {
       let n = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; S.push(p); on[p] = 2;
       while (S.length) { const q = S.pop(), a = q % W, b = q / W | 0; n++; if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b; for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const r = q + v * W + u; if (a + u >= 0 && a + u < W && on[r] === 1) { on[r] = 2; S.push(r); } } }
@@ -125,7 +138,28 @@ const Recog = (() => {
         else if (w / k > .9 * bw && w / k < 2.1 * bw && h / k > .6 * bh && h / k < 3 * bh && Math.abs(q.x - cx) < .35 * bw && q.y < cy + .35 * bh && q.y > cy - 1.1 * bh && (!best || e < best.e)) best = { q, e }; }
       if (best) best.q.hot = Math.max(best.q.hot || 0, n / (w + h));
     }
-    return dealer(d, W, H);
+    return { dealer: dealer(d, W, H), ask: ask(d, W, H) };
+  }
+  // 雀魂能叫牌時，下方一定有「跳過」，左邊依序是吃、碰、槓、和、立直、自摸、拔北、流局。能不能叫由遊戲說了算，不用猜
+  // SKIP：「跳過」兩個字縮成 36×16 的明暗。按鈕用底色分辨；認不出底色的算 other（多半是槓）
+  const SKIP = [...'lljhisngqntkfggggpifggipukfffffffffflkffguujrmupffggfssflhmluneffffffffflkghkuuiqlumtjffehfdlhtnunfiheeefffehigltvpsskvuuledeojdhkrjulfiheddeffeggdopuejqmvvsedfpuggdlhlnsfghgcddeeeggdelukespvovscjtqcdkehpevmehgdcdeeejjdnkvkqllwopmddcplggqotfwleeffccdeehgbpiwsucmxhmcgfbkregglnmxkdccfdcceeijbtvnkgcgtmkkebqwkcjbdmwygccdeeccdemkbuhnfabfcsxtbddfefhhgcfrgbdcbddddflha9bafjjjgbiibhfffecabgkogacccddddelheedjjjjiihedggggffffecbabcbcddddbdjgfdjjjiihhhgggffffeeeeeddddccddddcdgihghhhggffffeeeeedddddddcccccccccccgfeddccdeddccccccbcccbbbbbbbbbbcbbbbgffeeeeeddeeeddcccbbcdcbbccccccccbcb'].map(c => parseInt(c, 36) - 17), NORM = Math.hypot(...SKIP);
+  const HUE = { chi: [24, 77, 46], pon: [15, 66, 95], riichi: [121, 40, 15], win: [98, 21, 21], tsumo: [93, 20, 35], kita: [104, 32, 63] };
+  function ask(d, W, H) {
+    const h = W * 9 / 16; if (H < h * .97) return undefined; let y0 = 0, top = 0;
+    for (const y of new Set([0, Math.max(0, Math.round(H - h)), Math.max(0, Math.round((H - h) * .9))])) {
+      const g = new Float32Array(576), l = .632 * W, t = y + .722 * h, w = .113 * W / 36, v = .09 * h / 16; let m = 0;
+      for (let j = 0; j < 16; j++) for (let i = 0; i < 36; i++) { let s = 0; for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) { const k = (Math.min(H - 1, t + (j + (b + .5) / 4) * v | 0) * W + (l + (i + (a + .5) / 4) * w | 0)) * 4; s += .3 * d[k] + .59 * d[k + 1] + .11 * d[k + 2]; } g[j * 36 + i] = s; m += s / 576; }
+      let xy = 0, xx = 0; for (let i = 0; i < 576; i++) { xy += (g[i] - m) * SKIP[i]; xx += (g[i] - m) ** 2; } const c = xy / (Math.sqrt(xx) * NORM || 1); if (c > top) { top = c; y0 = y; }
+    }
+    if (top < .74) return null; const out = { n: 0 };
+    for (let k = 0; k < 4; k++) {
+      const C = [[], [], []]; for (let y = -5; y < 6; y++) for (let x = -7; x < 8; x++) { const i = ((y0 + .783 * h + y | 0) * W + ((.5645 - .1535 * k) * W + x | 0)) * 4; C.forEach((l, j) => l.push(d[i + j])); }
+      let hi = 0, n = 0; for (let y = .735; y < .79; y += .003) for (let x = .497; x < .56; x += .002) { const i = ((y0 + y * h | 0) * W + ((x - .1535 * k) * W | 0)) * 4; n++; if (Math.max(d[i], d[i + 1], d[i + 2]) > 185) hi++; }
+      const c = C.map(mid), e = Object.entries(HUE).map(([id, q]) => [id, Math.hypot(...q.map((v, j) => v - c[j]))]).sort((a, b) => a[1] - b[1])[0], known = e[1] < 26;
+      if (k && (hi < .12 * n || k > 1 && !known)) break;                   // 沒有字，左邊就沒有按鈕了
+      out[known ? e[0] : 'other'] = true; out.n++;
+    }
+    return out;
   }
   // 雀魂中央面板四個角寫著各家的風：莊家（東）是紅底，其他是深藍底。回傳莊家在哪：0 自己、1 下家、2 對家、3 上家
   // 結算和大廳看不到這四格，會回傳 undefined。遊戲畫面是 16:9，視窗上方可能多一條標題列
@@ -138,7 +172,7 @@ const Recog = (() => {
         for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) { const x = Math.round(W * (u + a * .0026)), y = Math.round(y0 + h * (v + b * .0032)), i = (y * W + x) * 4, R = d[i], G = d[i + 1], B = d[i + 2]; n++; lo = Math.min(lo, G); hi = Math.max(hi, G); if (R > 110 && G < 85 && B < 95) red++; else if (R < 75 && G < 75 && B > R + 12 && B < 130 && B > 40) navy++; }
         return { red: red / n, navy: navy / n, blank: hi - lo < 14 && hi < 110 };
       }), k = f.findIndex(q => q.red > .35);
-      if (k >= 0 && f.filter(q => q.navy > .35).length > 1) return k + (f.some(q => q.blank) ? 4 : 0);        // 三人麻將有一角是空的：加 4
+      if (k >= 0 && f.filter(q => q.navy > .35).length > 1) return k + 4 * Math.max(0, f.findIndex(q => q.blank));        // 三人麻將有一角是空的：再加 4 × 空的那一角
     }
     return undefined;
   }

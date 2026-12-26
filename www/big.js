@@ -1,7 +1,8 @@
 // 日麻的「大牌」打法：每條路線都估「和牌率 × 點數」，選平均得點最高的。只求和牌的打法在 engine.js
 const Big = (() => {
-  const E = Engine, R = Riichi, OUT = 53, RON = 2.05, RON_RIICHI = 1.85, five = t => t < 27 && t % 9 === 4, suit = t => t / 9 | 0;
+  const E = Engine, R = Riichi, five = t => t < 27 && t % 9 === 4, suit = t => t / 9 | 0;
   const full = Array(34).fill(4);
+  let OUT = 53, RON = 2.05, RON_RIICHI = 1.85, SEATS = 4;                    // 看不到又摸不到的張數、每巡看得到幾張；三人時會換
   // h：{c, melds, seen, mine, dora, red, x}。red：每門赤五 0 沒有、1 在手牌、2 在副露
   const redsOf = (h, c) => h.x.red ? h.red.filter((r, s) => r === 2 || r === 1 && c[s * 9 + 4]).length : 0;
   const plain = x => ({ ...x, tsumo: false, riichi: 0, ippatsu: false, last: false, rinshan: false, chankan: false, special: '' });
@@ -59,7 +60,7 @@ const Big = (() => {
   }
   // 把抽樣合起來。first：這一手實際的進張數
   function mix(l, rem, first) {
-    const [U, T] = E.turns(rem, { out: OUT }), seen = new Map(); let sum = 0, win = 0;
+    const [U, T] = E.turns(rem, { out: OUT, seats: SEATS }), seen = new Map(); let sum = 0, win = 0;
     for (const f of l) { sum += f.pts; win += chain(first ? [first, ...f.way.slice(1)] : f.way, U, T); for (const y of f.yaku) seen.set(y, (seen.get(y) || 0) + 1); }
     const n = l.length || 1; return { far: win / n, pts: sum / n, yaku: [...seen].filter(([, k]) => k * 2 > n).map(([y]) => y) };
   }
@@ -74,7 +75,7 @@ const Big = (() => {
   }
 
   // 一手 13 張：最好的路線。cut：這一手是打掉哪張來的
-  const opt = (h, fn) => ({ total: 4, out: OUT, fn, ron: (c, l) => l.some(a => h.mine[a.t]) ? 1 : RON });
+  const opt = (h, fn) => ({ total: 4, out: OUT, seats: SEATS, fn, ron: (c, l) => l.some(a => h.mine[a.t]) ? 1 : RON });
   const better = (a, b) => !b || a.ev > b.ev + 1e-9;
   function hold(h, c, rem, L, out = -1, b = null, K = 10) {
     const closed = R.isClosed(h.melds), sets = 4 - h.melds.length, lim = E.limits(c, rem);
@@ -88,7 +89,7 @@ const Big = (() => {
     }
     return b;
   }
-  const prep = h => { h.xp = plain(h.x); return E.remain(h.c, h.melds, h.seen); };
+  const prep = h => { h.xp = plain(h.x); [OUT, RON, RON_RIICHI, SEATS] = R.isThree() ? [40, 1.7, 1.55, 3] : [53, 2.05, 1.85, 4]; return E.remain(h.c, h.melds, h.seen); };
   // 只留離得夠近的路線
   function near(h, c, rem) { const lim = E.limits(c, rem), L = routes(h, c, lim); for (const r of L) r.n = r.fn(c, lim); const n = L[0].n < 9 ? L[0].n : Math.min(...L.map(r => r.n)); return L.filter(r => r.n < 7 && r.n <= n + r.far).map(r => ({ ...r, top: r.n })); }
 
@@ -128,8 +129,29 @@ const Big = (() => {
     pass = pass || wait(h) || { ev: 0, win: 0, pts: 0, need: 9, count: 0, list: [] };
     return [...out, { ...pass, k: 'pass' }].sort((a, b) => b.ev * (b.k === 'pass' ? 1.05 : 1) - a.ev * (a.k === 'pass' ? 1.05 : 1));
   }
+  // 三人麻將，14 張裡有北：要不要拔。拔了多一番又補一張，除非北正好有用（雀頭，或已經有十種以上么九牌想湊國士），那就比平均得點
+  function north(h, ban) {
+    const c = h.c.slice(), far = !h.melds.length && c.filter((n, t) => n && R.isYao(t)).length < 10, fn = far ? (c, l) => Math.min(E.need(c, l, 4), R.needPairs(c, l)) : R.needFn(h.melds, h.x), lim = E.limits(c, prep(h)), n = fn(c, lim); if (!c[30] || !n) return false;
+    c[30]--; if (fn(c, lim) <= n) return true;
+    const a = wait({ ...h, c, x: { ...h.x, kita: (h.x.kita || 0) + 1 } }), b = cuts(h, ban)[0]; return !b || !!a && a.ev * 1.15 > b.ev;
+  }
+  /* 三人麻將的防守：有人立直時，每張牌會放銃的機率（現物、筋、字牌、么九分開估）。foes：[{river, ri}]；rem 是還沒看到的張數 */
+  function danger(t, foes, rem) {
+    let ok = 1; for (const f of foes) if (f.ri && !f.river.includes(t)) {
+      const has = q => f.river.includes(q), n = t % 9;
+      ok *= 1 - (t > 26 ? [.005, .02, .045, .06, .06][rem[t]] : n === 0 || n === 8 ? has(n ? t - 3 : t + 3) ? .025 : .07 : (n < 3 ? has(t + 3) : n > 5 ? has(t - 3) : has(t - 3) && has(t + 3)) ? .05 : n < 3 && has(t + 3) || n > 5 && has(t - 3) ? .05 : n === 1 || n === 7 ? .1 : .13);
+    }
+    return 1 - ok;
+  }
+  const LOSS = 7500;                               // 放銃平均要付的點數
+  // 攻守合併：平均得點減去放銃的損失。沒有人立直時和 cuts 一樣
+  function safe(h, D, foes, ban) {
+    if (!foes.some(f => f.ri)) return D; const rem = E.remain(h.c, h.melds, h.seen), at = new Map(D.map(d => [d.t, d])), L = [];
+    for (let t = 0; t < 34; t++) if (h.c[t] && !ban?.includes(t)) { const d = at.get(t) || { t, need: 9, count: 0, list: [], win: 0, pts: 0, ev: 0, id: 'fold' }; d.risk = danger(t, foes, rem); d.net = d.ev - d.risk * LOSS; L.push(d); }
+    return L.sort((a, b) => b.net - a.net);
+  }
   // 給人看的目標：由補完的牌決定，太遠時用路線的名字
   const NAMES = { mixed: '混一色', pure: '清一色', pons: '對對和', pairs: '七對子', kokushi: '國士無雙', simple: '斷么九', yao: '全帶么九', three: '三色同順', line: '一氣通貫', dragons: '大三元' };
   function label(v) { const l = (v.yaku || []).filter(y => !/立直|平和|一盃口/.test(y)); return (l.length ? l.slice(0, 2) : [NAMES[(v.id || '').replace(/\d/, '')] || (v.yaku || [])[0] || '先求和']).join('・'); }
-  return { cuts, wait, claims, score, value, prep, label };
+  return { cuts, wait, claims, north, danger, safe, score, value, prep, label };
 })();

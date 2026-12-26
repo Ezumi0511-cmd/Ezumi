@@ -111,7 +111,7 @@ const Live = (() => {
     } catch (e) { console.error(e); if (Fast.on) { Fast.drop(); Fast.load(); return; } if (++fails > 2 || e.message === 'stuck') { status('辨識卡住了，正在自動重新啟動…', true); await revive().catch(() => {}); fails = 0; } return nap(400); }
     if (my !== tok) return;
     last = { src, b };
-    const r = Glance.read(b.map(q => ({ ...q })), { width: W, height: H }, b.dealer); overlay(r.own, W, H, r.river, r.hot); status(r.note, !!r.note);
+    const r = Glance.read(b.map(q => ({ ...q })), { width: W, height: H }, b.dealer, b.ask); overlay(r.own, W, H, r.river, r.hot); status(r.note, !!r.note);
     const say = r.html.replace(/\d+%/g, ''); if (say && say !== said) { said = say; $('lbody').innerHTML = r.html; }
     const h = strip(); if (h !== shownHand) { shownHand = h; $('lstrip').innerHTML = h; }
     return nap(Math.max(8, 100 - (performance.now() - t0)));
@@ -334,13 +334,13 @@ const Live = (() => {
     if (claim && !claim.auto) status(''); if (st === 'draw' && !pick && !claim) hints();
     $('lfoot').innerHTML = pick || claim && !claim.auto ? '' : goalBtn() + (st === 'draw' || st === 'other' && auto() === 'draw' ? btn('type', '用點的') : '') + (st === 'mine' ? btn('add', '自己補一張') : btn('rescan', '重掃手牌')) + btn('undo', '復原') + btn('new', '新的一局') + (Taught.L.length ? btn('forget', `忘記教過的 ${Taught.L.length} 張`) : '');
   }
-  const leftSeg = () => `<div class="seg">${btn('left', '上家打的', 1).replace('<button', `<button aria-pressed="${Page.left()}"`)}${btn('left', '對家或下家').replace('<button', `<button aria-pressed="${!Page.left()}"`)}</div>`;
+  const leftSeg = () => Page.three?.() ? '' : `<div class="seg">${btn('left', '上家打的', 1).replace('<button', `<button aria-pressed="${Page.left()}"`)}${btn('left', '對家或下家').replace('<button', `<button aria-pressed="${!Page.left()}"`)}</div>`;
   const mineCard = () => { const n = Page.sample() ? 0 : Page.count(); return n && !fits(n) ? `<strong>${n < base() ? `還差 ${base() - n} 張` : `多了 ${n - base() - 1} 張`}</strong><p>重新對準整排牌，或點上面的牌修改。</p>` : '<strong>先看你的手牌</strong><p>整排牌放進畫面，認到就會自動繼續。</p>'; };
   function cutCard() {
     const a = Page.advice(), wrong = drew ? btn('wrong', '進牌認錯了') + (drew.t < 34 && mayCall(drew.t) ? btn('notdrawn', '不是摸的，是吃碰') : '') : '', K = a.kongs || [], best = K[0]?.best ? K[0] : null;
     if (a.win) return `<div class="lhero"><div><strong>${a.title}</strong><p>${a.text}</p></div></div><div class="row">${btn('score', '去算' + Page.unit, '', 'main')}${wrong}</div>`;
     const kong = q => btn('kong', `已${q.word}${q === best ? '' : `　${q.pct}`}`, `${q.k},${q.t}`, q === best ? 'main' : ''), others = K.filter(q => q !== best);
-    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong>${a.ai ? '' : `<p>${gain('不槓', a.win1, best.word, best.win)}</p>`}<p>${best.info}</p></div></div><div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">不槓就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`;
+    if (best) return `<div class="lhero"><span class="t big">${pic(best.t)}</span><div><strong>${best.word}</strong>${a.ai || best.k === 'kita' ? '' : `<p>${gain('不槓', a.win1, best.word, best.win)}</p>`}<p>${best.info}</p></div></div><div class="row">${kong(best)}${wrong}</div><div class="row"><span class="soft">${best.k === 'kita' ? '不拔' : '不槓'}就打 ${nm(a.id)}</span>${btn('out', `${mini(a.id)}${a.pct}`, a.id)}${others.map(kong).join('')}</div>`;
     return `<div class="lhero"><span class="t big">${pic(a.id)}</span><div><strong>${a.riichi?.go ? '立直，' : ''}打 ${nm(a.id)}</strong><p>${a.text}</p></div></div><div class="row">${a.riichi ? btn('riichi', `已立直，打 ${nm(a.id)}`, a.id, a.riichi.go ? 'main' : '') : ''}${btn('out', a.riichi ? `打 ${nm(a.id)}，不立直` : `已打出 ${nm(a.id)}`, a.id, a.riichi?.go ? '' : 'main')}${wrong}</div>${a.alts.length ? `<div class="row"><span class="soft">我打了別張</span>${a.alts.map(q => btn('out', `${mini(q.id)}${q.pct}`, q.id)).join('')}</div>` : ''}${others.length ? `<div class="row"><span class="soft">也可以槓，但勝率沒有比較高</span>${others.map(kong).join('')}</div>` : ''}`;
   }
   const mayCall = t => { const c = Page.hand().c, n = i => i >= 0 && i < 27 && (i / 9 | 0) === (t / 9 | 0) && c[i] > 0; return c[t] > 2 || t < 27 && (n(t - 2) && n(t - 1) || n(t - 1) && n(t + 1) || n(t + 1) && n(t + 2)); };
@@ -405,7 +405,7 @@ const Live = (() => {
     del: () => { Page.del(pick.f.t, pick.f.id > 41); news = ''; reset(); },
     riichi: v => { const t = real(+v); Page.riichi(t, +v > 41); put(t); const i = src.findIndex(q => q.t === t); if (i >= 0) src.splice(i, 1); stale = drew ? drew.t : t; drew = null; flash(`立直，打 ${nm(+v)}`); reset(); },
     declare: v => { Page.declare(!!v); flash(v ? '已記下立直' : '已取消立直'); reset(); },
-    kong: v => { const [k, t] = v.split(','); Page.kong(k, +t); grace = { t: Array(k === 'add' ? 1 : 4).fill(+t), till: performance.now() + 9000 }; drew = null; stale = null; flash(`${k === 'add' ? '加槓' : '暗槓'} ${nm(+t)}${rinNote()}`); reset(); },
+    kong: v => { const [k, t] = v.split(','); Page.kong(k, +t); grace = { t: Array(k === 'add' || k === 'kita' ? 1 : 4).fill(+t), till: performance.now() + 9000 }; drew = null; stale = null; flash(`${k === 'kita' ? '拔北' : `${k === 'add' ? '加槓' : '暗槓'} ${nm(+t)}`}${rinNote()}`); reset(); },
     notdrawn: () => { const q = drew; for (let i = 0; i < 6 && auto() === 'cut'; i++) Page.undo(); drew = null; stale = q.t; news = ''; reset(); claim = q; render(); },
     wrong: () => { const q = drew; pick = { kind: 'hand', f: { id: q.red ? 42 + (q.t - 4) / 9 : q.t, t: q.t } }; render(); },
     tile: v => {

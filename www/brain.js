@@ -12,6 +12,7 @@ const Brain = (() => {
     const o = new Uint8Array(C * 34), set = (k, t, v = 1) => { o[k * 34 + sw(t)] = v; }, all = (k, v = 1) => { if (v) o.fill(v, k * 34, k * 34 + 34); };
     const c = s.c.slice(), sets = 4 - s.melds.length, tiles = l => l.flatMap(E.meldTiles), count = l => { const n = Array(34).fill(0); for (const t of l) n[t]++; return n; }, own = count(tiles(s.melds)), left = FULL.slice();
     const seen = (t, n = 1) => { left[t] = Math.max(0, left[t] - n); };
+    if (s.three) { for (const t of R.GONE) left[t] = 0; seen(30, s.kita || 0); }
     c.forEach((n, t) => { for (let k = 0; k < Math.min(4, n); k++) set(k, t); seen(t, n); });
     s.red.forEach((v, i) => { if (v === 1 && c[i * 9 + 4]) set(4, i * 9 + 4); });
     own.forEach((n, t) => { for (let k = 0; k < Math.min(4, n); k++) set(5 + k, t); seen(t, n); });
@@ -48,7 +49,7 @@ const Brain = (() => {
       const t = s.hot.t; ok[PASS] = true;
       const drop = (l, i) => { const d = c.slice(); for (const q of l) d[q]--; if (shan(d, sets - 1) < sh) all(54 + i); };
       if (!s.ri[0] && s.tiles > 0 && sets > 0) {
-        if (s.hot.from === 3) calls(t).forEach((l, i) => { if (l && l.every(q => c[q]) && canCut(c, l, t, i)) { ok[CHI + i] = true; drop(l, i); } });
+        if (s.hot.from === 3 && !s.three) calls(t).forEach((l, i) => { if (l && l.every(q => c[q]) && canCut(c, l, t, i)) { ok[CHI + i] = true; drop(l, i); } });
         if (c[t] > 1) { ok[PON] = true; drop([t, t], 3); } if (c[t] > 2) ok[KAN] = true;
       }
     }

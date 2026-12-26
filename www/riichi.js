@@ -1,12 +1,14 @@
-// 日本麻將（四人）規則：向聽與進張、役種、符數、點數。牌效率共用 engine.js。
+// 日本麻將（四人、三人）規則：向聽與進張、役種、符數、點數。牌效率共用 engine.js。
 const Riichi = (() => {
   const E = Engine, INF = 99, SETS = 4;
+  // 三人麻將：沒有二到八萬、不能吃、北可以拔出來當寶牌（不是役牌）。x.kita 是拔了幾張
+  let three = false; const mode = v => { three = !!v; }, isThree = () => three, GONE = [1, 2, 3, 4, 5, 6, 7];
   const YAO = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33], isYao = t => t >= 27 || t % 9 % 8 === 0;
   const GREEN = [19, 20, 21, 23, 25, 32];
   const name = t => t < 27 ? '一二三四五六七八九'[t % 9] + '萬筒索'[t / 9 | 0] : E.HON[t - 27];
   const isClosed = melds => melds.every(m => m.k === 'akong');
   // 寶牌指示牌的下一張才是寶牌
-  const doraOf = t => t < 27 ? (t % 9 === 8 ? t - 8 : t + 1) : t < 31 ? 27 + (t - 26) % 4 : { 33: 32, 32: 31, 31: 33 }[t];
+  const doraOf = t => three && t === 0 ? 8 : t < 27 ? (t % 9 === 8 ? t - 8 : t + 1) : t < 31 ? 27 + (t - 26) % 4 : { 33: 32, 32: 31, 31: 33 }[t];
   const yakuhai = x => [31, 32, 33, 27 + x.round, 27 + x.seat].filter((t, i, a) => a.indexOf(t) === i);
 
   /* ---------- 還差幾張 ---------- */
@@ -56,12 +58,13 @@ const Riichi = (() => {
 
   // 和牌率校正：1,700 局模擬裡「引擎預估」與「實際和牌」的差距，依門清／已有役／還沒有役、還差幾張
   const FIT = { closed: [0, 0, 1.15, 1.56, 1.23, 1.23], yaku: [0, 0, 1.86, 2.35, 2.14], none: [0, 0, 2.02, 2.23, 1.04] };
-  const fitOf = (melds, x) => FIT[isClosed(melds) ? 'closed' : melds.some(m => m.k !== 'chi' && yakuhai(x).includes(m.t)) ? 'yaku' : 'none'];
+  const FIT3 = { closed: [0, 0, 1, 1.2, .98, .9], yaku: [0, 0, 1.3, 1.22, 1.07], none: [0, 0, 1.41, 1.16, .52] };          // 三人：1,400 局模擬
+  const fitOf = (melds, x) => (three ? FIT3 : FIT)[isClosed(melds) ? 'closed' : melds.some(m => m.k !== 'chi' && yakuhai(x).includes(m.t)) ? 'yaku' : 'none'];
   // 給 engine.js 的設定。mine：自己打過的牌（振聽）；keep：同機率時要留的牌
   function options(melds, x, mine, keep) {
     return {
-      total: SETS, out: 53, keep, make: ms => needFn(ms, x), fn: needFn(melds, x), fitOf: ms => fitOf(ms, x), fit: fitOf(melds, x),
-      ron: (c, list) => mine && list.some(a => mine[a.t]) ? 1 : 2.05          // 振聽只能自摸
+      total: SETS, out: three ? 40 : 53, seats: three ? 3 : 4, keep, make: ms => needFn(ms, x), fn: needFn(melds, x), fitOf: ms => fitOf(ms, x), fit: fitOf(melds, x),
+      ron: (c, list) => mine && list.some(a => mine[a.t]) ? 1 : three ? 1.7 : 2.05          // 振聽只能自摸
     };
   }
   // 可以走的役：還差幾張
@@ -97,9 +100,9 @@ const Riichi = (() => {
     const shapes = E.decompose(c).filter(d => d.sets.length === sets);
     const pairs = !melds.length && c.filter(n => n === 2).length === 7, kokushi = !melds.length && kinds.length === 13 && kinds.every(isYao);
     if (!shapes.length && !pairs && !kokushi) return { ok: false };
-    const count = l => (l || []).reduce((a, t) => a + all[doraOf(t)], 0), bonus = [];
+    const count = l => (l || []).reduce((a, t) => a + all[doraOf(t)] + (doraOf(t) === 30 ? kita : 0), 0), kita = three && x.kita || 0, bonus = [];
     const nd = count(h.dora), nu = x.riichi && closed ? count(h.ura) : 0;
-    if (nd) bonus.push(['寶牌', nd]); if (h.red) bonus.push(['赤寶牌', h.red]); if (nu) bonus.push(['裏寶牌', nu]);
+    if (nd) bonus.push(['寶牌', nd]); if (h.red) bonus.push(['赤寶牌', h.red]); if (kita) bonus.push(['拔北', kita]); if (nu) bonus.push(['裏寶牌', nu]);
 
     const big = d => {                              // 役滿
       const Y = [], put = (n, m = 1) => Y.push([n, x.dbl ? m : 1]);
@@ -180,10 +183,10 @@ const Riichi = (() => {
   function payments(r, x) {
     const h = x.honba || 0, b = r.base, d = x.seat === 0, f = v => up(v, 100);
     let rows, sum;
-    if (!x.tsumo) { sum = f(b * (d ? 6 : 4)) + 300 * h; rows = [['放銃的人', sum]]; }
-    else if (d) { const p = f(b * 2) + 100 * h; sum = 3 * p; rows = [['三家各付', p]]; }
-    else { const p = f(b * 2) + 100 * h, q = f(b) + 100 * h; sum = p + 2 * q; rows = [['莊家付', p], ['兩位閒家各付', q]]; }
+    if (!x.tsumo) { sum = f(b * (d ? 6 : 4)) + 300 * h; rows = [['放銃的人', sum]]; if (three) { sum -= 100 * h; rows = [['放銃的人', sum]]; } }
+    else if (d) { const p = f(b * 2) + 100 * h; sum = (three ? 2 : 3) * p; rows = [[three ? '兩家各付' : '三家各付', p]]; }
+    else { const p = f(b * 2) + 100 * h, q = f(b) + 100 * h; sum = p + (three ? 1 : 2) * q; rows = [['莊家付', p], [three ? '另一位閒家付' : '兩位閒家各付', q]]; }          // 三人自摸：少一家付，不補（自摸損）
     return { rows, points: sum, total: sum + 1000 * (x.sticks || 0) };
   }
-  return { SETS, name, isYao, isClosed, doraOf, forced, missing, simpleLim, needFn, needPairs, needKokushi, openNeed, options, routes, score, payments, yakuhai };
+  return { SETS, mode, isThree, GONE, name, isYao, isClosed, doraOf, forced, missing, simpleLim, needFn, needPairs, needKokushi, openNeed, options, routes, score, payments, yakuhai };
 })();

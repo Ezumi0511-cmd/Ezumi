@@ -133,7 +133,7 @@ const Engine = (() => {
   function step(f, T, next) { let s = 0, k = 1; for (let t = 1; t <= T; t++) { s += k * f * (1 - HAZ) * next(T - t); k *= (1 - f) * (1 - HAZ); } return s; }
   const TYPICAL = [0, 6, 17, 28, 40, 52, 60, 66];  // 各階段常見的進張數，用來估計還看不到的後段
   function farWin(n, count, U, T) { return n <= 1 ? readyWin(count * RON, U, T) : step(Math.min(.9, count / U), T, r => farWin(n - 1, TYPICAL[Math.min(7, n - 1)], U, r)); }
-  const turns = (rem, opt) => { const U = Math.max(1, rem.reduce((a, b) => a + b, 0)); return [U, Math.max(1, Math.min(18, Math.round((U - (opt.out || 64)) / 4)))]; };
+  const turns = (rem, opt) => { const U = Math.max(1, rem.reduce((a, b) => a + b, 0)); return [U, Math.max(1, Math.min(18, Math.round((U - (opt.out || 64)) / (opt.seats || 4))))]; };
   // 打完牌的手牌（16 或 13 張）：進張與估計胡牌率
   // 聽牌時的胡牌率。x：每張待牌乘上每巡看得到的機會後加總
   const chance = (x, rem, opt = {}) => readyWin(x, ...turns(rem, opt));
